@@ -43,5 +43,7 @@ nbdist/
 !*/build/*.java
 !*/build/*.html
 !*/build/*.xml
+**/.md
+.openidea/**
 
 .flattened-pom.xml

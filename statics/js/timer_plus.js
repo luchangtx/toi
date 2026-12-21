@@ -82,7 +82,6 @@ function setWatermark(text) {
             const batchButton = document.getElementById('batchButton');
             const resetButton = document.getElementById('resetButton');
             const resultsTable = document.getElementById('resultsTable');
-            // const resultsTable2 = document.getElementById('resultsTable2');
             const batchTable = document.getElementById('batchTable');
             const exportButton = document.getElementById('exportButton');
             const addButton = document.getElementById('addButton');
@@ -98,9 +97,12 @@ function setWatermark(text) {
             const forwardButton = document.getElementById('forwardButton');
 
             let numbers = Array.from({length: players}, (_, i) => i + 1 + '');
-            let countdownIntervals = new Map();
-            let countdownTimes = new Map();
-            let scoreArray = [];
+            const duration = initMinutes * 60;
+            let remaining = duration;
+            let clockInterval = null;
+            let finishTimeout = null;
+            const countdownTimes = new Map();
+            const goals = [];
             let isRunning = false;
             let keyHoldInterval = null;
             let fastForwardInterval = null;
@@ -117,6 +119,7 @@ function setWatermark(text) {
 
             let lastClickTime = 0;
             document.addEventListener('keydown', function (event) {
+                if (goalEditor.open) return;
                 // 空格键切换开始/暂停
                 if (event.keyCode === 32) {
                     event.preventDefault();
@@ -152,13 +155,14 @@ function setWatermark(text) {
                         }, 200);
                     }
                 } 
-                // 加分减分快捷键
-                else if (event.keyCode === 187 || event.keyCode === 107) { // + 键
+                // 记分快捷键避开编辑框、浏览器缩放及长按重复事件。
+                else if ([187, 107, 189, 109].includes(event.keyCode)) {
+                    if (event.metaKey || event.ctrlKey || event.altKey ||
+                        batchModal.style.display === 'block' || scoreModal.style.display === 'block') return;
                     event.preventDefault();
-                    addButton.click();
-                } else if (event.keyCode === 189 || event.keyCode === 109) { // - 键
-                    event.preventDefault();
-                    reduceButton.click();
+                    if (event.repeat) return;
+                    const scoringButton = [187, 107].includes(event.keyCode) ? addButton : reduceButton;
+                    scoringButton.click();
                 }
             });
 
@@ -204,62 +208,43 @@ function setWatermark(text) {
                 clearInterval(fastForwardInterval);
             });
 
+            // 比赛和球员共用同一次跳秒。暂停、换人和调时都不会截断某名球员的更新。
+            function moveClock(direction) {
+                const next = Math.max(0, Math.min(duration, remaining + direction));
+                const elapsed = remaining - next;
+                if (elapsed === 0) return;
+
+                container.querySelectorAll('.card.selected').forEach(card => {
+                    const player = countdownTimes.get(card.getAttribute('serial'));
+                    player.period = Math.max(0, Math.min(duration, player.period + elapsed));
+                    card.querySelector('.timer').textContent = formatElapsedTime(duration - player.period);
+                });
+                remaining = next;
+                globalTimer.textContent = formatElapsedTime(remaining);
+
+                if (remaining === 0) {
+                    clearInterval(clockInterval);
+                    clearInterval(keyHoldInterval);
+                    clearInterval(fastForwardInterval);
+                    finishTimeout = setTimeout(() => {
+                        alert('比赛结束');
+                        endButton.click();
+                    }, 1500);
+                }
+            }
+
+            function restartClock() {
+                clearInterval(clockInterval);
+                if (remaining > 0) {
+                    clearTimeout(finishTimeout);
+                    clockInterval = setInterval(() => moveClock(-1), 1000);
+                }
+            }
+
             function adjustTime(direction) {
                 if (!isRunning) return;
-                
-                // 暂停当前所有计时器
-                pauseAllCountdowns();
-                
-                // 调整全局时间
-                const [globalMinutes, globalSeconds] = globalTimer.textContent.split(':').map(Number);
-                let totalSeconds = globalMinutes * 60 + globalSeconds + direction;
-                
-                // 确保时间在有效范围内
-                if (totalSeconds < 0) totalSeconds = 0;
-                if (totalSeconds > initMinutes * 60) totalSeconds = initMinutes * 60;
-                
-                const newMinutes = Math.floor(totalSeconds / 60);
-                const newSeconds = totalSeconds % 60;
-                globalTimer.textContent = `${String(newMinutes).padStart(2, '0')}:${String(newSeconds).padStart(2, '0')}`;
-                
-                // 调整选中卡片的时间
-                const selectedCards = container.querySelectorAll('.selected');
-                selectedCards.forEach(card => {
-                    const timer = card.querySelector('.timer');
-                    const [cardMinutes, cardSeconds] = timer.textContent.split(':').map(Number);
-                    let cardTotalSeconds = cardMinutes * 60 + cardSeconds + direction;
-                    
-                    // 确保时间在有效范围内
-                    if (cardTotalSeconds < 0) cardTotalSeconds = 0;
-                    if (cardTotalSeconds > initMinutes * 60) cardTotalSeconds = initMinutes * 60;
-                    
-                    const newCardMinutes = Math.floor(cardTotalSeconds / 60);
-                    const newCardSeconds = cardTotalSeconds % 60;
-                    timer.textContent = `${String(newCardMinutes).padStart(2, '0')}:${String(newCardSeconds).padStart(2, '0')}`;
-                    
-                    // 更新球员在场时长
-                    const serial = card.querySelector('.number').getAttribute('serial');
-                    const player = countdownTimes.get(serial);
-                    if (player) {
-                        player.period = initMinutes * 60 - cardTotalSeconds;
-                        countdownTimes.set(serial, player);
-                    }
-                });
-                
-                // 重新启动所有计时器，基于新的时间点
-                const intervalGlobal = createTimer(globalTimer, null);
-                countdownIntervals.set('global', intervalGlobal);
-                container.querySelectorAll('.selected').forEach(card => {
-                    const serial = card.querySelector('.number').getAttribute('serial');
-                    const timer = card.querySelector('.timer');
-                    const numberDiv = card.querySelector('.number');
-                    const number = numberDiv.textContent;
-                    const role = card.querySelector('.role').textContent;
-                    
-                    const john = Object.create(Player).init(serial, number, role, countdownTimes.get(serial).period, '');
-                    const interval = createTimer(timer, john);
-                    countdownIntervals.set(serial, interval);
-                });
+                moveClock(direction);
+                restartClock();
             }
 
             for (var i = 0; i < span.length; i++) {
@@ -309,12 +294,7 @@ function setWatermark(text) {
 
                 card.addEventListener('click', (event) => {
                     if (!event.target.classList.contains('edit-button')) {
-                        const serial = card.querySelector('.number').getAttribute('serial');
-                        if (card.classList.toggle('selected')) {
-                            if (isRunning) startCountdown(card);
-                        } else {
-                            pauseCountdown(serial);
-                        }
+                        card.classList.toggle('selected');
                     }
                 });
 
@@ -337,30 +317,6 @@ function setWatermark(text) {
                     scoreContext.setAttribute('serial', serial);
                     commShowModal(scoreModal);
                 });
-                                const trole = card.querySelector('.role');
-
-                    const observer = new MutationObserver(function (mutationsList, observer) {
-                        for (let mutation of mutationsList) {
-                            console.log(mutation.type);
-                        if (mutation.type === 'characterData' || mutation.type === 'childList') {
-                            // 检查文本内容是否为 "G"
-                            if (trole.textContent.trim() === 'G') {
-                            trole.style.backgroundColor = 'var(--warning-color)';
-                            trole.style.color = 'black';
-                            } else {
-                            trole.style.backgroundColor = ''; // 如果不是 "G"，移除背景色
-                            trole.style.color = '';
-                            }
-                        }
-                        }
-                    });
-
-                    // 开始观察 .role 元素的文本变化
-                    observer.observe(trole, {
-                        characterData: true,  // 监听文本节点变化
-                        childList: true,      // 监听子节点变化
-                        subtree: true         // 监听所有后代节点
-                    });
             }
 
             numbers.forEach(number => createCard(number));
@@ -379,74 +335,6 @@ function setWatermark(text) {
                     clearInterval(fastForwardInterval);
                     clearInterval(fastRewindInterval);
                 }
-            }
-
-            function startCountdown(card) {
-                const timer = card.querySelector('.timer');
-                const numberDiv = card.querySelector('.number');
-                const number = numberDiv.textContent;
-                const serial = numberDiv.getAttribute('serial');
-                const role = card.querySelector('.role').textContent;
-
-                const john = Object.create(Player).init(serial, number, role, 0, '');
-                const interval = createTimer(timer, john);
-                countdownIntervals.set(serial, interval);
-            }
-
-            function createTimer(timerDiv, player) {
-                let [minutes, seconds] = timerDiv.textContent.split(':').map(Number);
-                const interval1 = setInterval(() => {
-                    if (seconds === 0) {
-                        if (minutes === 0) {
-                            clearInterval(interval1);
-                            return;
-                        }
-                        minutes--;
-                        seconds = 59;
-                    } else {
-                        seconds--;
-                    }
-                    timerDiv.textContent = `${String(minutes).padStart(2, '0')}:${String(seconds).padStart(2, '0')}`;
-                    if (player != null) {
-                        const itemSeconds = (initMinutes * 60 - (minutes * 60 + seconds));
-                        player.period = itemSeconds;
-                        countdownTimes.set(player.serial, player);
-
-                        const globalText = globalTimer.textContent;
-                        if (globalText == '00:00') {
-                            clearInterval(interval1);
-                            return;
-                        }
-                    }
-                }, 1000);
-                return interval1;
-            }
-
-            const observer = new MutationObserver(function (mutationsList, observer) {
-                for (let mutation of mutationsList) {
-                    if (mutation.type === 'childList') {
-                        const globalText = globalTimer.textContent;
-                        if (globalText == '00:00') {
-                            setTimeout(() => {
-                                alert('比赛结束');
-                                endButton.click();
-                            }, 1500);
-                        }
-                    }
-                }
-            });
-            observer.observe(globalTimer, {attributes: false, childList: true, subtree: false});
-
-            function pauseCountdown(serial) {
-                clearInterval(countdownIntervals.get(serial));
-                countdownIntervals.delete(serial);
-            }
-
-            function pauseAllCountdowns() {
-                countdownIntervals.forEach((interval2, serial) => {
-                    clearInterval(interval2);
-                });
-                countdownIntervals.clear();
             }
 
             function formatElapsedTime(seconds) {
@@ -512,128 +400,120 @@ function setWatermark(text) {
                 XLSX.writeFile(workbook, '出场记录' + suffix + '.xlsx');
             }
 
-            var total=0;
+            let total = 0;
+            const team = document.getElementById('input3').selectedOptions[0];
+            const isHome = team.value === '1';
+            const teamName = team.label;
+            const goalRow = document.getElementById('goalRow');
+            const goalEditor = document.getElementById('goalEditor');
+            const tip = document.getElementById('tipModal');
+            const flipLastGoal = document.getElementById('flipLastGoal');
+            const undoGoal = document.getElementById('undoGoal');
+            let tipTimeout;
 
-            // function addGoalRecord(type, players) {
-            //     let [minutes, seconds] = globalTimer.textContent.split(':').map(Number);
-            //     const itemSeconds = (initMinutes * 60 - (minutes * 60 + seconds));
+            // 每球保存当时的时间和阵容。改判或撤销后从头累计，后续每一行的比分随之更新。
+            function renderGoals() {
+                let home = 0;
+                let away = 0;
+                const rows = document.createDocumentFragment();
+                for (const goal of goals) {
+                    if (goal.forUs === isHome) home++;
+                    else away++;
 
-            //      var a=initMinutes*60*total+itemSeconds;
-            //     const zTime = formatElapsedTime(a);
-                
-            //     let scoreText = '';
-            //     if (scoreArray.length === 0) {
-            //         scoreText = type === '得分' ? '1:0' : '0:1';
-            //     } else {
-            //         const scoreTotal = scoreArray[scoreArray.length - 1][1];
-            //         const arr = scoreTotal.split(':');
-            //         let z = parseInt(arr[0]);
-            //         let f = parseInt(arr[1]);
-                    
-            //         if (type === '得分') {
-            //             z += 1;
-            //         } else {
-            //             f += 1;
-            //         }
-            //         scoreText = `${z}:${f}`;
-            //     }
-            //     scoreArray.push([a, scoreText, players.join('、')]);
-                
-            //     // 显示进球记录
-            //     const goalEntry = document.createElement('div');
-            //     goalEntry.className = 'goal-entry';
-            //     var b=document.getElementById("input3").value;
-            //     var c="";
-            //     if(b==1){
-            //         c="主队";
-            //     }else{
-            //         c="客队";
-            //     }
-            //     goalEntry.innerHTML = `<strong>${c}${type}</strong> - 时间: ${zTime} - 球员: ${players.join(', ')} - 比分: ${scoreText}`;
-            //     // goalsList.appendChild(goalEntry);
-            //     goalsList.prepend(goalEntry);
-            //     goalsDisplay.style.display = 'block';
-                
-            //     const tip = document.getElementById("tipModal");
-            //     tip.textContent = `${type}记录成功`;
-            //     tip.classList.add('show');
-            //     setTimeout(() => {
-            //         tip.classList.remove('show');
-            //     }, 2000);
-            // }
-
-            function addGoalRecord(type, players) {
-                let [minutes, seconds] = globalTimer.textContent.split(':').map(Number);
-                const itemSeconds = (initMinutes * 60 - (minutes * 60 + seconds));
-                
-                var a = initMinutes * 60 * total + itemSeconds;
-                const zTime = formatElapsedTime(a);
-                
-                // 判断是哪个队的记录
-                var b = document.getElementById("input3").value;
-                var teamName = "";
-                var isHomeTeam = false;
-                
-                if(b == 1){
-                    teamName = "主队";
-                    isHomeTeam = true;
-                } else {
-                    teamName = "客队";
-                    isHomeTeam = false;
+                    const row = goalRow.content.firstElementChild.cloneNode(true);
+                    row.querySelector('strong').textContent = teamName + (goal.forUs ? '得分' : '失分');
+                    row.querySelector('.goal-time').textContent = goal.time;
+                    row.querySelector('.goal-players').textContent = '球员: ' + goal.players;
+                    row.querySelector('.goal-result').textContent = home + ':' + away;
+                    row.querySelector('.edit-goal').onclick = () => editGoal(goal);
+                    rows.prepend(row);
                 }
-                
-                // 初始化比分
-                let homeScore = 0;
-                let awayScore = 0;
-                
-                // 从最近的记录获取当前比分
-                if (scoreArray.length > 0) {
-                    const lastScore = scoreArray[scoreArray.length - 1][1];
-                    const [home, away] = lastScore.split(':').map(Number);
-                    homeScore = home;
-                    awayScore = away;
-                }
-                
-                // 根据球队和记录类型更新比分
-                // type === '得分' 表示该队得分
-                // type === '失分' 表示该队失分（即对方得分）
-                
-                if (type === '得分') {
-                    // 该队得分
-                    if (isHomeTeam) {
-                        homeScore += 1;
-                    } else {
-                        awayScore += 1;
-                    }
-                } else if (type === '失分') {
-                    // 该队失分，即对方得分
-                    if (isHomeTeam) {
-                        // 主队失分，即客队得分
-                        awayScore += 1;
-                    } else {
-                        // 客队失分，即主队得分
-                        homeScore += 1;
-                    }
-                }
-                
-                // 确保比分格式为"主队得分:客队得分"
-                const scoreText = `${homeScore}:${awayScore}`;
-                scoreArray.push([a, scoreText, players.join('、')]);
-                
-                // 显示进球记录
-                const goalEntry = document.createElement('div');
-                goalEntry.className = 'goal-entry';
-                goalEntry.innerHTML = `<strong>${teamName}${type}</strong> - 时间: ${zTime} - 球员: ${players.join(', ')} - 比分: ${scoreText}`;
-                goalsList.prepend(goalEntry);
-                goalsDisplay.style.display = 'block';
-                
-                const tip = document.getElementById("tipModal");
-                tip.textContent = `${type}记录成功`;
-                tip.classList.add('show');
-                setTimeout(() => {
-                    tip.classList.remove('show');
-                }, 2000);
+                goalsList.replaceChildren(rows);
+                goalsDisplay.style.display = goals.length ? 'block' : 'none';
+                document.getElementById('homeScore').textContent = home;
+                document.getElementById('awayScore').textContent = away;
             }
+
+            function hideTip() {
+                clearTimeout(tipTimeout);
+                tip.classList.remove('show');
+            }
+
+            function showTip(goal, restore) {
+                hideTip();
+                const action = goal.forUs ? '得分' : '失分';
+                document.getElementById('tipText').textContent = (restore ? '已撤销' : '') + teamName + action + ' · ' + goal.time;
+                flipLastGoal.hidden = !!restore;
+                flipLastGoal.classList.toggle('to-loss', goal.forUs);
+                flipLastGoal.textContent = goal.forUs ? '改为失分' : '改为得分';
+                flipLastGoal.onclick = () => flipGoal(goal);
+                undoGoal.textContent = restore ? '恢复' : '撤销';
+                undoGoal.onclick = restore || (() => removeGoal(goal));
+                tip.classList.add('show');
+                tipTimeout = setTimeout(hideTip, 5000);
+            }
+
+            function flipGoal(goal) {
+                goal.forUs = !goal.forUs;
+                renderGoals();
+                showTip(goal);
+            }
+
+            function removeGoal(goal) {
+                const index = goals.indexOf(goal);
+                if (index === -1) return;
+                goals.splice(index, 1);
+                renderGoals();
+                showTip(goal, () => {
+                    goals.splice(index, 0, goal);
+                    renderGoals();
+                    showTip(goal);
+                });
+            }
+
+            function editGoal(goal) {
+                hideTip();
+                document.getElementById('goalSummary').textContent =
+                    goal.time + ' · ' + teamName + (goal.forUs ? '得分' : '失分');
+                document.getElementById('goalLineup').textContent = '在场球员  ' + goal.players;
+                const switchGoal = document.getElementById('switchGoal');
+                switchGoal.textContent = goal.forUs ? '改为失分' : '改为得分';
+                switchGoal.onclick = () => {
+                    goalEditor.close();
+                    flipGoal(goal);
+                };
+                document.getElementById('removeGoal').onclick = () => {
+                    goalEditor.close();
+                    removeGoal(goal);
+                };
+                goalEditor.showModal();
+            }
+
+            document.getElementById('cancelGoal').onclick = () => goalEditor.close();
+
+            function recordGoal(forUs) {
+                const now = Date.now();
+                // 每次有效记分后都拦截同一按钮的连点，撤销后可以立即重新记分。
+                if (goals.some(goal => goal.forUs === forUs && now - goal.createdAt <= 1000)) return;
+                const selected = container.querySelectorAll('.card.selected .number');
+                if (!selected.length) {
+                    alert('没有在场的队员');
+                    return;
+                }
+                const goal = {
+                    forUs,
+                    createdAt: now,
+                    time: formatElapsedTime(total * duration + duration - remaining),
+                    players: Array.from(selected, number => number.textContent).join(', ')
+                };
+                goals.push(goal);
+                renderGoals();
+                goalsDisplay.scrollTop = 0;
+                showTip(goal);
+            }
+
+            addButton.addEventListener('click', () => recordGoal(true));
+            reduceButton.addEventListener('click', () => recordGoal(false));
 
             startButton.addEventListener('click', () => {
                 const selectedCard = container.querySelectorAll('.selected');
@@ -652,23 +532,20 @@ function setWatermark(text) {
                 if (isRunning) return;
                 isRunning = true;
                 updateButtons();
-                const intervalGlobal = createTimer(globalTimer, null);
-                countdownIntervals.set('global', intervalGlobal);
-                container.querySelectorAll('.selected').forEach(card => startCountdown(card));
+                restartClock();
             });
 
             pauseButton.addEventListener('click', () => {
                 if (!isRunning) return;
                 isRunning = false;
                 updateButtons();
-                pauseAllCountdowns();
+                clearInterval(clockInterval);
+                clearInterval(keyHoldInterval);
             });
 
             endButton.addEventListener('click', () => {
                 const tbody = resultsTable.querySelector('tbody');
-                // const tbody2 = resultsTable2.querySelector('tbody');
                 tbody.innerHTML = '';
-                // tbody2.innerHTML = '';
 
                 const sortedCountdownTimes = sortTimes(countdownTimes);
                 sortedCountdownTimes.forEach((elapsedSeconds, serial) => {
@@ -681,17 +558,6 @@ function setWatermark(text) {
                     tbody.appendChild(row);
                 });
                 resultsTable.style.display = 'table';
-
-                // if (scoreArray.length > 0) {
-                //     scoreArray.forEach((item, index) => {
-                //         const row = document.createElement('tr');
-                //         const zTime = formatElapsedTime(item[0]);
-                //         const scoreType = item[1].split(':')[0] > item[1].split(':')[1] ? '得分' : '失分';
-                //         row.innerHTML = `<td>${zTime}</td><td>${scoreType}</td><td>${item[2]}</td>`;
-                //         tbody2.appendChild(row);
-                //     });
-                //     resultsTable2.style.display = 'table';
-                // }
 
                 copyToClipboard();
             });
@@ -718,11 +584,9 @@ function setWatermark(text) {
 
             function resetSecondConfirm() {
                 if (confirm("确认重置之后，所有记录都将清空，请谨慎操作！")) {
-                    if (isRunning) {
-                        isRunning = false;
-                        updateButtons();
-                        pauseAllCountdowns();
-                    }
+                    if (isRunning) pauseButton.click();
+                    clearTimeout(finishTimeout);
+                    remaining = duration;
                     countdownTimes.forEach((player, serial) => {
                         player.period = 0;
                     });
@@ -735,9 +599,9 @@ function setWatermark(text) {
                         var scoreOne = child.querySelector('.score');
                         scoreOne.textContent = '';
                     });
+                    hideTip();
                     total++;
-                    globalTimer.textContent = initMinutes + ':00'
-                    pauseAllCountdowns();
+                    globalTimer.textContent = initMinutes + ':00';
                     const tbody = resultsTable.querySelector('tbody');
                     tbody.innerHTML = '';
                     resultsTable.style.display = 'none';
@@ -776,57 +640,6 @@ function setWatermark(text) {
                 });
                 batchTable.style.display = 'table';
                 commShowModal(batchModal);
-            });
-
-            var addTimestamp = 0;
-            var reduceTimestamp = 0;
-
-            addButton.addEventListener('click', () => {
-                if (addTimestamp == 0) {
-                    addTimestamp = new Date().getTime();
-                } else {
-                    const curTimestamp = new Date().getTime();
-                    if ((curTimestamp - addTimestamp) / 1000 <= 1) {
-                        console.log('连续点击，忽略');
-                        return;
-                    }
-                }
-                
-                const selectedCard = container.querySelectorAll('.selected');
-                if (!selectedCard || selectedCard.length == 0) {
-                    alert('没有在场的队员');
-                    return;
-                }
-                var onPlayer = [];
-                selectedCard.forEach(function (x) {
-                    onPlayer.push(x.querySelector('.number').textContent);
-                });
-                
-                addGoalRecord('得分', onPlayer);
-            });
-            
-            reduceButton.addEventListener('click', () => {
-                if (reduceTimestamp == 0) {
-                    reduceTimestamp = new Date().getTime();
-                } else {
-                    const curTimestamp = new Date().getTime();
-                    if ((curTimestamp - reduceTimestamp) / 1000 <= 1) {
-                        console.log('连续点击，忽略');
-                        return;
-                    }
-                }
-                
-                const selectedCard = container.querySelectorAll('.selected');
-                if (!selectedCard || selectedCard.length == 0) {
-                    alert('没有在场的队员');
-                    return;
-                }
-                var onPlayer = [];
-                selectedCard.forEach(function (x) {
-                    onPlayer.push(x.querySelector('.number').textContent);
-                });
-                
-                addGoalRecord('失分', onPlayer);
             });
 
             scoreSubmitButton.addEventListener('click', () => {

@@ -2,9 +2,9 @@
    TOI 冰球比赛指挥台 · 界面交互层
    -------------------------------------------------------------
    本文件只做“显示层”增强，不改动任何比赛业务逻辑：
-     · 位置为 G（守门员）的队员 → 卡片/表格行金色高亮
-     · 顶部计分牌：从进球记录中解析比分，标记本方
-     · 比赛信息：本方 / 人数 / 时长 / 在场人数
+     · 位置为 G（守门员）的队员 → 在场卡片和表格行金色高亮
+     · 计分牌标记所选队伍
+     · 比赛信息：所选队伍 / 人数 / 时长 / 在场人数
      · 运行状态：待开始 / 进行中 / 已暂停
      · 全局倒计时最后 1 分钟与终场提醒态
    所有数据均来自原有脚本已经渲染好的 DOM，不新增业务规则。
@@ -32,6 +32,10 @@
         var cards = document.querySelectorAll('.container .card');
         for (var i = 0; i < cards.length; i++) {
             var isGoalie = stripRole(cards[i]) === GOALIE;
+            var edit = cards[i].querySelector('.edit-button');
+            var label = '编辑 ' + cards[i].querySelector('.number').textContent + ' 号球员';
+            edit.setAttribute('aria-label', label);
+            edit.title = label;
             cards[i].classList.toggle('is-goalie', isGoalie);
         }
     }
@@ -60,32 +64,14 @@
     }
 
     /* ---------------------------------------------------------
-       2. 顶部计分牌 / 比赛信息
+       2. 计分牌 / 比赛信息
        --------------------------------------------------------- */
 
     var homeBox = $('homeTeamBox');
     var awayBox = $('awayTeamBox');
-    var homeScore = $('homeScore');
-    var awayScore = $('awayScore');
-    var metaTeam = $('metaTeam');
     var metaPlayers = $('metaPlayers');
     var metaMinutes = $('metaMinutes');
     var metaOnIce = $('metaOnIce');
-
-    function syncScoreboard() {
-        var latest = document.querySelector('#goals-list .goal-entry');
-        var home = 0;
-        var away = 0;
-        if (latest) {
-            var matched = latest.textContent.match(/比分[:：]\s*(\d+)\s*[:：]\s*(\d+)/);
-            if (matched) {
-                home = parseInt(matched[1], 10) || 0;
-                away = parseInt(matched[2], 10) || 0;
-            }
-        }
-        if (homeScore) homeScore.textContent = String(home);
-        if (awayScore) awayScore.textContent = String(away);
-    }
 
     function syncOnIce() {
         var count = document.querySelectorAll('.container .card.selected').length;
@@ -93,11 +79,16 @@
     }
 
     function syncTeamSide() {
-        var select = $('input3');
-        var isHome = !select || select.value === '1';
+        var team = $('input3').selectedOptions[0];
+        var isHome = team.value === '1';
         if (homeBox) homeBox.classList.toggle('is-us', isHome);
         if (awayBox) awayBox.classList.toggle('is-us', !isHome);
-        if (metaTeam) metaTeam.textContent = isHome ? '主队' : '客队';
+        document.querySelectorAll('[data-team-name]').forEach(function (label) {
+            label.textContent = team.label;
+        });
+        document.querySelectorAll('.scoring button').forEach(function (button) {
+            button.title = '记录' + button.textContent + ' (' + button.dataset.key + ')';
+        });
     }
 
     /* ---------------------------------------------------------
@@ -111,9 +102,11 @@
     function syncRunState() {
         if (!runState || !startButton) return;
         var running = startButton.classList.contains('disabled');
-        var hasOnIce = document.querySelectorAll('.container .card.selected').length > 0;
-        runState.textContent = running ? '进行中' : (hasOnIce ? '已暂停' : '待开始');
-        runState.classList.toggle('is-running', running);
+        var finished = globalTimer.classList.contains('is-final');
+        var initial = globalTimer.textContent === parseInt($('input2').value, 10) + ':00';
+        var state = finished ? '已结束' : running ? '进行中' : initial ? '待开始' : '已暂停';
+        if (runState.textContent !== state) runState.textContent = state;
+        runState.classList.toggle('is-running', running && !finished);
     }
 
     function syncClockState() {
@@ -127,6 +120,7 @@
         var total = minutes * 60 + seconds;
         globalTimer.classList.toggle('is-urgent', started && total > 0 && total <= 60);
         globalTimer.classList.toggle('is-final', started && total <= 0);
+        syncRunState();
     }
 
     /* ---------------------------------------------------------
@@ -144,7 +138,7 @@
                     var node = record.target;
                     var el = node.nodeType === 1 ? node : node.parentElement;
                     if (!el) continue;
-                    if (el.classList && (el.classList.contains('role') || el.classList.contains('container'))) {
+                    if (el.classList && (el.matches('.role, .container, .number'))) {
                         needPaint = true;
                     } else if (el.closest && el.closest('.role')) {
                         needPaint = true;
@@ -174,6 +168,9 @@
     if (resultsTable && window.MutationObserver) {
         new MutationObserver(function () {
             paintResultRows(resultsTable);
+            if (resultsTable.rows.length > 1) {
+                document.querySelector('.results').scrollIntoView({block: 'start'});
+            }
         }).observe(resultsTable, {childList: true, subtree: true});
     }
 
@@ -182,12 +179,6 @@
     if (batchTable) {
         new MutationObserver(paintBatchRows).observe(batchTable, {childList: true, subtree: true});
         batchTable.addEventListener('input', paintBatchRows);
-    }
-
-    // 进球记录 → 计分牌
-    var goalsList = $('goals-list');
-    if (goalsList && window.MutationObserver) {
-        new MutationObserver(syncScoreboard).observe(goalsList, {childList: true, subtree: true});
     }
 
     // 开始/暂停按钮 class 变化 → 运行状态
@@ -213,7 +204,7 @@
             var minutes = parseInt($('input2').value, 10);
             if (!(players > 0 && players <= 30) || !(minutes > 0 && minutes <= 20)) return;
             if (metaPlayers) metaPlayers.textContent = String(players);
-            if (metaMinutes) metaMinutes.textContent = minutes + ' 分';
+            if (metaMinutes) metaMinutes.textContent = minutes + ' 分钟';
             syncTeamSide();
             paintGoalies();
             syncOnIce();
@@ -221,6 +212,29 @@
             syncClockState();
         });
     }
+
+    // 步进与队伍切换仅修改原表单，提交和校验仍由 timer_plus.js 处理。
+    document.querySelectorAll('[data-step]').forEach(function (button) {
+        button.addEventListener('click', function () {
+            button.parentElement.querySelector('input').stepUp(Number(button.dataset.step));
+        });
+    });
+    document.querySelectorAll('[data-side]').forEach(function (button) {
+        button.addEventListener('click', function () {
+            $('input3').value = button.dataset.side;
+        });
+    });
+    // 原弹窗统一捕获回车。按钮本身获得焦点时，保留按钮的原生键盘操作。
+    document.querySelectorAll('[data-step], [data-side], .close').forEach(function (button) {
+        button.addEventListener('keydown', function (event) {
+            if (event.key === 'Enter') event.stopPropagation();
+        });
+    });
+
+    // 从长表快速返回阵容。
+    $('backToRoster').addEventListener('click', function () {
+        document.querySelector('.roster').scrollIntoView({block: 'start'});
+    });
 
     /* ---------------------------------------------------------
        6. 明亮 / 深色模式切换（纯显示层，不影响比赛逻辑）
@@ -232,7 +246,7 @@
     function applyTheme(theme, persist) {
         var isLight = theme === 'light';
         document.documentElement.setAttribute('data-theme', isLight ? 'light' : 'dark');
-        if (themeColorMeta) themeColorMeta.setAttribute('content', isLight ? '#eef5ff' : '#050b18');
+        if (themeColorMeta) themeColorMeta.setAttribute('content', getComputedStyle(document.documentElement).getPropertyValue('--bg').trim());
         if (themeToggle) {
             themeToggle.title = isLight ? '切换到深色模式' : '切换到明亮模式';
             themeToggle.setAttribute('aria-label', themeToggle.title);
@@ -263,5 +277,4 @@
     syncOnIce();
     syncRunState();
     syncClockState();
-    syncScoreboard();
 })();
