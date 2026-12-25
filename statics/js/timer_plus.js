@@ -31,11 +31,11 @@ function setWatermark(text) {
                 alert("请设置正确的比赛时长");
                 return;
             }
-            init(players, initMinutes)
+            init(players, initMinutes, rosterImport())
             commCloseModal(modal);
         });
         modal.addEventListener('keydown', function (event) {
-            if (event.keyCode === 13) {
+            if (event.keyCode === 13 && !event.target.closest("button")) {
                 document.getElementById("submitButton").click();
             }
         });
@@ -70,7 +70,7 @@ function setWatermark(text) {
             }
         }
 
-        function init(players, initMinutes) {
+        function init(players, initMinutes, roster) {
             const globalTimer = document.getElementById('globalTimer');
             globalTimer.textContent = initMinutes + ':00';
 
@@ -96,7 +96,7 @@ function setWatermark(text) {
             const rewindButton = document.getElementById('rewindButton');
             const forwardButton = document.getElementById('forwardButton');
 
-            let numbers = Array.from({length: players}, (_, i) => i + 1 + '');
+            const numbers = Array.from({length: players}, (_, i) => roster[i]?.number ?? String(i + 1));
             const duration = initMinutes * 60;
             let remaining = duration;
             let clockInterval = null;
@@ -276,21 +276,24 @@ function setWatermark(text) {
                 commCloseModal(batchModal);
             });
 
-            function createCard(number) {
+            function createCard(number, index) {
+                const serial = String(index + 1);
+                const role = roster[index]?.role || '';
                 const card = document.createElement('div');
                 card.className = 'card';
                 const m = initMinutes + ':00';
                 card.innerHTML = `
-                    <div class="number" serial='${number}'>${number}</div>
-                    <div class="role" serial='${number}'></div>
+                    <div class="number" serial='${serial}'></div>
+                    <div class="role" serial='${serial}'></div>
                     <div class="timer">${m}</div>
-                    <div class="score" serial='${number}'></div>
+                    <div class="score" serial='${serial}'></div>
                     <button class="edit-button">✏</button>
                 `;
-                card.setAttribute('serial', number);
+                card.setAttribute('serial', serial);
+                card.querySelector('.number').textContent = number;
+                card.querySelector('.role').textContent = role;
                 container.appendChild(card);
-                const john = Object.create(Player).init(number, number, '', 0, '');
-                countdownTimes.set(number + '', john);
+                countdownTimes.set(serial, Object.create(Player).init(serial, number, role, 0, ''));
 
                 card.addEventListener('click', (event) => {
                     if (!event.target.classList.contains('edit-button')) {
@@ -319,7 +322,7 @@ function setWatermark(text) {
                 });
             }
 
-            numbers.forEach(number => createCard(number));
+            numbers.forEach(createCard);
 
             function updateButtons() {
                 if (isRunning) {

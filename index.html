@@ -124,9 +124,25 @@
                 <div class="brand"><b>TOI</b><span>冰球上场时间统计</span></div>
             </div>
             <div class="settings">
-                <h1 id="setupTitle">比赛设置</h1>
+                <div class="setup-title">
+                    <h1 id="setupTitle">比赛设置</h1>
+                    <div class="roster-actions">
+                        <button type="button" id="openCamera" title="使用摄像头拍摄纸质名单">
+                            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" aria-hidden="true"><path d="M4 6h3l2-3h6l2 3h3a2 2 0 0 1 2 2v11a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2Z"/><circle cx="12" cy="13" r="4"/></svg>
+                            拍照识别
+                        </button>
+                        <button type="button" id="importRoster" title="选择或粘贴带格线的名单照片">
+                            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="9" cy="10" r="2"/><path d="m3 17 4-3 4 3 5-6 5 5"/></svg>
+                            <span>图片导入</span>
+                        </button>
+                    </div>
+                </div>
+                <input type="file" id="rosterPhoto" accept="image/*" hidden>
                 <div class="field">
-                    <label for="input1">队员人数 <small>1–30 人</small></label>
+                    <div class="count-label">
+                        <label for="input1">队员人数 <small>1–30 人</small></label>
+                        <button id="clearRoster" hidden>清除名单</button>
+                    </div>
                     <div class="stepper">
                         <button type="button" data-step="-1" aria-label="减少人数" class="i-minus"></button>
                         <input id="input1" type="number" inputmode="numeric" min="1" max="30" value="15">
@@ -157,6 +173,41 @@
         </div>
     </div>
 
+    <dialog id="cameraDialog" class="modal-content" aria-labelledby="cameraTitle">
+        <h2 id="cameraTitle">拍摄名单<button class="i-x" id="cancelCamera" aria-label="取消拍照"></button></h2>
+        <select id="cameraDevice" aria-label="选择摄像头" hidden></select>
+        <video id="cameraVideo" muted playsinline aria-label="摄像头预览" hidden></video>
+        <p id="cameraStatus" role="status"></p>
+        <div class="review-actions">
+            <button id="cameraUpload">图片导入</button>
+            <button class="primary" id="takePhoto" disabled>拍照识别</button>
+        </div>
+    </dialog>
+
+    <dialog id="rosterReview" class="modal-content" aria-labelledby="reviewTitle">
+        <h2 id="reviewTitle">校对阵容<button class="i-x" id="cancelRoster" aria-label="取消导入"></button></h2>
+        <p id="rosterStatus" role="status"></p>
+        <div class="sheet" hidden>
+            <table>
+                <thead><tr><th>选用</th><th>原图</th><th>号码</th><th>位置</th></tr></thead>
+                <tbody></tbody>
+            </table>
+            <button id="addRosterRow"><i class="i-plus"></i>补录球员</button>
+        </div>
+        <div class="review-actions">
+            <button id="replacePhoto">换一张</button>
+            <button class="primary" id="applyRoster" disabled>确认导入</button>
+        </div>
+    </dialog>
+    <template id="rosterRow">
+        <tr>
+            <td><input type="checkbox" aria-label="选用"></td>
+            <td><canvas></canvas></td>
+            <td><input type="text" inputmode="numeric" autocomplete="off" aria-label="号码"></td>
+            <td><input type="text" autocomplete="off" aria-label="位置"></td>
+        </tr>
+    </template>
+
     <div class="modal" id="batchModal" role="dialog" aria-modal="true" aria-labelledby="batchTitle">
         <div class="modal-content">
             <button class="close" aria-label="关闭"></button>
@@ -182,6 +233,9 @@
 
     <textarea id="copyText" tabindex="-1" aria-label="出场时长"></textarea>
     <script src="./statics/js/xlsx.full.min.js"></script>
+    <script src="./statics/js/roster-grid.js"></script>
+    <script src="./statics/js/roster-ocr.js"></script>
+    <script src="./statics/js/roster-import.js"></script>
     <script src="./statics/js/timer_plus.js"></script>
     <script src="./statics/js/console-ui.js"></script>
 </body>

@@ -1,0 +1,130 @@
+// 双击 index.html 时浏览器不允许 fetch 本地模型。只在导入时加载打包的离线资源。
+async function readRoster(file, side, signal, progress) {
+    const image = await createImageBitmap(file);
+    const source = document.createElement('canvas');
+    const ratio = Math.min(1, 2200 / Math.max(image.width, image.height));
+    source.width = Math.round(image.width * ratio);
+    source.height = Math.round(image.height * ratio);
+    const ctx = source.getContext('2d', { willReadFrequently: true });
+    ctx.fillStyle = 'white';
+    ctx.fillRect(0, 0, source.width, source.height);
+    ctx.drawImage(image, 0, 0, source.width, source.height);
+    image.close();
+    signal.throwIfAborted();
+
+    const teams = findRosterGrids(ctx.getImageData(0, 0, source.width, source.height));
+    if (!teams.length) throw new Error('没找到名单表格。请正对纸面拍摄，保留号码、位置两列和完整格线。');
+    const rows = teams[side - 1] || teams[0];
+    if (teams.length > 2 || rows.length > 60) throw new Error('表格过多，请裁剪到一支队伍的名单后重试。');
+
+    if (!window.toiOcrAssets) {
+        await new Promise((resolve, reject) => {
+            const script = document.createElement('script');
+            script.src = './statics/ocr/tesseract.js';
+            script.onload = resolve;
+            script.onerror = () => reject(new Error('找不到离线识别文件，请检查 statics/ocr 目录。'));
+            document.head.append(script);
+        });
+    }
+    signal.throwIfAborted();
+    const { source: core, wasm, eng } = window.toiOcrAssets;
+    const code = new Blob([core, '\nself.onmessage = ', recognizeRows.toString()], { type: 'text/javascript' });
+    const url = URL.createObjectURL(code);
+    let worker;
+    try {
+        worker = new Worker(url);
+        const values = await new Promise((resolve, reject) => {
+            signal.addEventListener('abort', () => reject(signal.reason), { once: true });
+            worker.onerror = reject;
+            worker.onmessage = ({data}) => {
+                if (data.error) reject(new Error(data.error));
+                else if (data.values) resolve(data.values);
+                else progress(data.done, rows.length);
+            };
+            const crop = ({x, y, w, h}) => ctx.getImageData(x, y, w, h);
+            worker.postMessage({ wasm, eng, cells: rows.map(r => [crop(r.number), crop(r.role)]) });
+        });
+        return { source, rows, values, bothTeams: teams.length === 2 };
+    } finally {
+        worker?.terminate();
+        URL.revokeObjectURL(url);
+    }
+}
+
+// 独立 Worker，只接收号码和位置的小图块。
+async function recognizeRows({data: { wasm, eng, cells }}) {
+    async function unpack(base64) {
+        const bytes = Uint8Array.fromBase64 ? Uint8Array.fromBase64(base64)
+            : Uint8Array.from(atob(base64), c => c.charCodeAt(0));
+        const stream = new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip'));
+        return new Uint8Array(await new Response(stream).arrayBuffer());
+    }
+    try {
+        const engine = await TesseractCore({ wasmBinary: await unpack(wasm) });
+        engine.FS.writeFile('eng.traineddata', await unpack(eng));
+        const api = new engine.TessBaseAPI();
+        if (api.Init(null, 'eng', 1) !== 0) throw Error();
+        api.SetPageSegMode(7); // 单行
+        async function read(cell, isNumber) {
+            const { width, height, data } = cell;
+            // 按单元格局部亮度区分空格与文字，避免把暗处的白纸当作笔画。
+            let sum = 0, dark = 255;
+            for (let p = 1; p < data.length; p += 4) {
+                sum += data[p];
+                dark = Math.min(dark, data[p]);
+            }
+            const light = sum / (width * height);
+            const threshold = (light + dark) / 2;
+            let left = width, right = -1, top = height, bottom = -1, ink = 0;
+            for (let y = 0; y < height; y++) {
+                for (let x = 0; x < width; x++) {
+                    if (data[(y * width + x) * 4 + 1] >= threshold) continue;
+                    left = Math.min(left, x);
+                    right = Math.max(right, x);
+                    top = Math.min(top, y);
+                    bottom = Math.max(bottom, y);
+                    ink++;
+                }
+            }
+            const h = bottom - top + 1;
+            if (light - dark < 30 || h < height * .22 || ink < height * height * .012) return { empty: true };
+            const bitmap = await createImageBitmap(cell);
+            const w = right - left + 1;
+            const scale = 32 / h;
+            const pad = 16;
+            const part = Math.round(w * scale) + pad;
+            api.SetVariable('tessedit_char_whitelist', isNumber ? '0123456789' : 'GDFCLRW0');
+
+            // 单个字母或数字容易被当成噪点。拼成一行识别，三份结果一致才采纳。
+            async function recognize(copies) {
+                const canvas = new OffscreenCanvas(part * copies + pad, 32 + 2 * pad);
+                const ctx = canvas.getContext('2d');
+                const bg = Math.round(light);
+                ctx.fillStyle = `rgb(${bg},${bg},${bg})`;
+                ctx.fillRect(0, 0, canvas.width, canvas.height);
+                ctx.imageSmoothingQuality = 'high';
+                for (let i = 0; i < copies; i++) {
+                    ctx.drawImage(bitmap, left - 1, top - 1, w + 2, h + 2,
+                        pad + i * part - scale, pad - scale, part - pad + 2 * scale, 32 + 2 * scale);
+                }
+                const png = await canvas.convertToBlob();
+                engine.FS.writeFile('/input', new Uint8Array(await png.arrayBuffer()));
+                if (api.SetImageFile(1, 0) !== 0) throw Error();
+                return api.GetUTF8Text().replace(/\s/g, '');
+            }
+            const line = await recognize(3);
+            const match = line.match(/^(.+)\1\1$/);
+            const text = match ? match[1] : await recognize(1);
+            bitmap.close();
+            return { text, confidence: match ? api.MeanTextConf() : 0 };
+        }
+        const values = [];
+        for (const [number, role] of cells) {
+            values.push([await read(number, true), await read(role, false)]);
+            postMessage({ done: values.length });
+        }
+        postMessage({ values });
+    } catch {
+        postMessage({ error: '识别失败，请使用新版浏览器或更换清晰的名单照片。' });
+    }
+}
