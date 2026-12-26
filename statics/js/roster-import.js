@@ -7,7 +7,9 @@ const rosterImport = (() => {
     const apply = byId('applyRoster'), replace = byId('replacePhoto');
     const camera = byId('cameraDialog'), video = byId('cameraVideo');
     const shutter = byId('takePhoto'), device = byId('cameraDevice'), hint = byId('cameraStatus');
-    let roster = [], savedRows = [], scan, note, savedNote;
+    const side = byId('input3'), reviewSide = byId('reviewSide');
+    const sourceBox = byId('rosterSource'), tabs = byId('rosterTeams');
+    let roster = [], saved = [], teams = [], current, scan, importedSide;
 
     function selection() {
         return Array.from(body.rows).filter(row => row.querySelector('input').checked).map(row => {
@@ -24,18 +26,30 @@ const rosterImport = (() => {
         else if (numbers.some(n => !/^\d+$/.test(n))) issue = '请补齐或更正已选球员的号码。';
         else if (new Set(numbers).size !== numbers.length) issue = '号码重复，请修改或取消勾选重复行。';
         else if (selected.some(p => !/^[A-Z0-9]*$/.test(p.role))) issue = '位置请填写字母或数字，守门员填 G。';
-        status.textContent = issue || note;
+        if (!tabs.hidden) teams.forEach((item, i) => {
+            const button = tabs.children[i];
+            const name = item.side === '1' ? '主队' : '客队';
+            const selected = item.rows.filter(row => row.querySelector('input').checked).length;
+            button.textContent = (i ? '右表' : '左表') + ' · ' + name + ' ' + selected + '人';
+            button.setAttribute('aria-pressed', item === current);
+        });
+        let note = current.note;
+        const warning = current.small ? '字太小，建议靠近或分队重拍。' : '';
+        if (body.querySelector('.unsure')) note += '请检查橙框。';
+        if (body.querySelector('.double-zero input[type=checkbox]:not(:checked)')) note += '双 0 行默认跳过，可勾回。';
+        status.textContent = (issue || note) + warning;
         status.classList.toggle('error', Boolean(issue));
         apply.disabled = Boolean(issue);
         apply.textContent = '导入 ' + selected.length + ' 人';
     }
 
-    function addRow(number = {}, role = {}, source, cells) {
+    function makeRow(number = {}, role = {}, source, cells) {
         const row = byId('rosterRow').content.firstElementChild.cloneNode(true);
         const [check, num, pos] = row.querySelectorAll('input');
         num.value = number.text || '';
         pos.value = role.text || '';
         check.checked = !(num.value === '0' && pos.value === '0');
+        if (!check.checked) row.classList.add('double-zero');
         if (source) {
             const canvas = row.querySelector('canvas');
             const { x, y, w, h } = cells.number;
@@ -48,16 +62,32 @@ const rosterImport = (() => {
             num.classList.toggle('unsure', !num.value || number.confidence < 75);
             pos.classList.toggle('unsure', !pos.value || role.confidence < 75);
         } else row.cells[1].textContent = '补录';
-        body.append(row);
-        return num;
+        return row;
     }
 
-    function showReview() {
+    function showReview(team) {
+        current = team;
+        sourceBox.hidden = false;
+        tabs.hidden = teams.length !== 2;
+        reviewSide.value = team.side;
+        body.replaceChildren(...team.rows);
         sheet.hidden = false;
         sheet.scrollTop = 0;
         validate();
         if (!dialog.open) dialog.showModal();
     }
+
+    Array.from(tabs.children).forEach((button, i) => {
+        button.onclick = () => showReview(teams[i]);
+    });
+    reviewSide.onchange = () => {
+        const previous = current.side;
+        for (const team of teams) {
+            team.side = team === current ? reviewSide.value : previous;
+            team.note = '已手动设置队伍，请核对人数。';
+        }
+        showReview(current);
+    };
 
     // 关闭对话框或切换设备时，迟到的授权结果也必须释放。
     let cameraSession = 0;
@@ -157,28 +187,36 @@ const rosterImport = (() => {
         scan = new AbortController();
         const { signal } = scan;
         if (!dialog.open) dialog.showModal();
+        sourceBox.hidden = true;
         sheet.hidden = true;
         apply.disabled = true;
         apply.textContent = '确认导入';
         status.classList.remove('error');
         status.textContent = '正在本机识别，照片不会上传…';
-        const side = byId('input3').value;
         try {
-            const result = await readRoster(photo, side, signal, (done, total) => {
+            const result = await readRoster(photo, signal, (done, total) => {
                 status.textContent = '正在识别第 ' + done + ' / ' + total + ' 行…';
             });
             if (signal.aborted) return;
-            body.replaceChildren();
-            const { values, rows, source, bothTeams } = result;
-            values.forEach(([number, role], i) => {
-                if (!number.empty || !role.empty) addRow(number, role, source, rows[i]);
-            });
-            if (!body.rows.length) throw new Error('没有识别到球员，请换一张清晰的名单照片。');
-            const team = bothTeams ? (side === '1' ? '左侧主队' : '右侧客队') : '单队名单';
-            note = team + '，请核对队伍和人数。';
-            if (body.querySelector('.unsure')) note += '请检查橙框。';
-            if (body.querySelector('input:not(:checked)[type=checkbox]')) note += '双 0 行默认跳过，可勾回。';
-            showReview();
+            teams = result.map(({ side, source, rows, values }) => ({
+                side, small: values.some(pair => pair.some(cell => cell.small)),
+                rows: values.flatMap(([number, role], i) => number.empty && role.empty
+                    ? [] : [makeRow(number, role, source, rows[i])])
+            })).filter(team => team.rows.length);
+            if (!teams.length) throw new Error('没有识别到球员，请换一张清晰的名单照片。');
+            if (teams.length === 2) {
+                const [left, right] = teams;
+                const known = left.side !== right.side;
+                left.side = known && (left.side === '2' || right.side === '1') ? '2' : '1';
+                right.side = left.side === '1' ? '2' : '1';
+                left.note = right.note = known ? '请核对所选队伍和人数。' : '未辨明队别，暂按左主右客排列。';
+            } else {
+                const [team] = teams;
+                team.note = team.side ? '已识别' + (team.side === '1' ? '主队' : '客队') + '，请核对人数。'
+                    : '未辨明队别，沿用比赛设置。';
+                team.side ||= side.value;
+            }
+            showReview(teams.find(t => t.side === side.value) || teams[0]);
         } catch (error) {
             if (signal.aborted) return;
             status.textContent = error.constructor === Error ? error.message : '无法读取照片，请换用清晰的 JPG 或 PNG 图片。';
@@ -196,17 +234,28 @@ const rosterImport = (() => {
         setup.querySelector('.count-label small').hidden = imported;
     }
 
-    open.onclick = () => {
-        if (!roster.length) return file.click();
-        note = savedNote;
+    // 校对时使用副本，切换名单保留各自修改，取消不会改动已确认的阵容。
+    function reopen(selected) {
         setReplaceAction(false);
-        body.replaceChildren(...savedRows.map(row => {
+        teams = saved.map(team => ({ ...team, rows: team.rows.map(row => {
             const copy = row.cloneNode(true);
             const original = row.querySelector('canvas');
             if (original) copy.querySelector('canvas').getContext('2d').drawImage(original, 0, 0);
             return copy;
-        }));
-        showReview();
+        }) }));
+        showReview(teams.find(t => t.side === selected));
+    }
+    open.onclick = () => roster.length ? reopen(side.value) : file.click();
+    side.onchange = () => {
+        if (!saved.length) return;
+        if (saved.length === 1) {
+            saved[0].side = side.value;
+            saved[0].note = '请核对队伍和人数。';
+        } else if (side.value !== importedSide) {
+            const selected = side.value;
+            side.value = importedSide;
+            reopen(selected);
+        }
     };
     file.onchange = () => {
         if (file.files[0]) read(file.files[0]);
@@ -221,19 +270,31 @@ const rosterImport = (() => {
             read(image);
         }
     });
-    dialog.onclose = () => { scan?.abort(); body.replaceChildren(); };
+    dialog.onclose = () => {
+        if (dialog.open) return;
+        scan?.abort();
+        body.replaceChildren();
+        teams = [];
+        current = null;
+    };
     byId('cancelRoster').onclick = () => dialog.close();
-    byId('addRosterRow').onclick = () => { addRow().focus(); validate(); };
+    byId('addRosterRow').onclick = () => {
+        const row = makeRow();
+        current.rows.push(row);
+        body.append(row);
+        validate();
+        row.querySelector('input[type=text]').focus();
+    };
     body.oninput = event => { event.target.classList.remove('unsure'); validate(); };
     apply.onclick = () => {
-        savedNote = note;
-        savedRows = Array.from(body.rows);
+        saved = teams;
+        side.value = importedSide = current.side;
         setRoster(selection());
         dialog.close();
     };
-    clear.onclick = () => { savedRows = []; setRoster([]); };
+    clear.onclick = () => { saved = []; setRoster([]); };
     return () => {
-        savedRows = [];
+        saved = [];
         return roster;
     };
 })();

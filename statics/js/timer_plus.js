@@ -424,10 +424,28 @@ function setWatermark(text) {
                     else away++;
 
                     const row = goalRow.content.firstElementChild.cloneNode(true);
-                    row.querySelector('strong').textContent = teamName + (goal.forUs ? '得分' : '失分');
+                    const action = teamName + (goal.forUs ? '得分' : '失分');
+                    const score = home + ':' + away;
+                    const lineup = '球员: ' + goal.players;
+                    row.querySelector('strong').textContent = action;
                     row.querySelector('.goal-time').textContent = goal.time;
-                    row.querySelector('.goal-players').textContent = '球员: ' + goal.players;
-                    row.querySelector('.goal-result').textContent = home + ':' + away;
+                    row.querySelector('.goal-players').textContent = lineup;
+                    row.querySelector('.goal-result').textContent = score;
+                    const copy = row.querySelector('.copy-goal');
+                    let feedback;
+                    copy.onclick = async () => {
+                        const text = `${action} ${score}\n时间：${goal.time}\n${lineup}`;
+                        let copied;
+                        try {
+                            await navigator.clipboard.writeText(text);
+                            copied = true;
+                        } catch {
+                            copied = copyFromTextarea(text);
+                        }
+                        copy.textContent = copied ? '已复制' : '复制失败';
+                        clearTimeout(feedback);
+                        feedback = setTimeout(() => copy.textContent = '复制', 1800);
+                    };
                     row.querySelector('.edit-goal').onclick = () => editGoal(goal);
                     rows.prepend(row);
                 }
@@ -576,13 +594,22 @@ function setWatermark(text) {
                     copyArr.push(periodFormat);
                 });
 
-                var copyText = document.getElementById("copyText");
-                var t = copyArr.join('\n');
-                t=t.replaceAll(":","")
-                copyText.value = t;
-                copyText.select();
-                copyText.setSelectionRange(0, 99999);
-                document.execCommand("copy");
+                copyFromTextarea(copyArr.join('\n').replaceAll(':', ''));
+            }
+
+            // 本地文件或浏览器没有开放 Clipboard API 时复用出场时间的复制方式。
+            function copyFromTextarea(text) {
+                const previous = document.activeElement;
+                const field = document.getElementById('copyText');
+                field.value = text;
+                field.select();
+                try {
+                    return document.execCommand('copy');
+                } catch {
+                    return false;
+                } finally {
+                    previous?.focus({ preventScroll: true });
+                }
             }
 
             function resetSecondConfirm() {

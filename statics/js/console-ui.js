@@ -222,6 +222,7 @@
     document.querySelectorAll('[data-side]').forEach(function (button) {
         button.addEventListener('click', function () {
             $('input3').value = button.dataset.side;
+            $('input3').dispatchEvent(new Event('change'));
         });
     });
     // 原弹窗统一捕获回车。按钮本身获得焦点时，保留按钮的原生键盘操作。

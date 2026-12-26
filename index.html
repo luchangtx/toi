@@ -90,6 +90,7 @@
     <template id="goalRow">
         <div class="goal-row">
             <div class="goal-entry"><strong></strong><span hidden> - 时间: </span><span class="goal-time"></span><span hidden> - </span><span class="goal-players"></span><span hidden> - 比分: </span><span class="goal-result"></span></div>
+            <button class="copy-goal" aria-live="polite">复制</button>
             <button class="edit-goal">更正</button>
         </div>
     </template>
@@ -186,6 +187,16 @@
 
     <dialog id="rosterReview" class="modal-content" aria-labelledby="reviewTitle">
         <h2 id="reviewTitle">校对阵容<button class="i-x" id="cancelRoster" aria-label="取消导入"></button></h2>
+        <div id="rosterSource" hidden>
+            <div id="rosterTeams" role="group" aria-label="选择名单" hidden>
+                <button type="button"></button>
+                <button type="button"></button>
+            </div>
+            <label>记录为<select id="reviewSide">
+                <option value="1">主队</option>
+                <option value="2">客队</option>
+            </select></label>
+        </div>
         <p id="rosterStatus" role="status"></p>
         <div class="sheet" hidden>
             <table>

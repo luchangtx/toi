@@ -1,21 +1,38 @@
 // 双击 index.html 时浏览器不允许 fetch 本地模型。只在导入时加载打包的离线资源。
-async function readRoster(file, side, signal, progress) {
+async function readRoster(file, signal, progress) {
     const image = await createImageBitmap(file);
     const source = document.createElement('canvas');
     const ratio = Math.min(1, 2200 / Math.max(image.width, image.height));
-    source.width = Math.round(image.width * ratio);
-    source.height = Math.round(image.height * ratio);
+    const w = Math.round(image.width * ratio), h = Math.round(image.height * ratio);
     const ctx = source.getContext('2d', { willReadFrequently: true });
-    ctx.fillStyle = 'white';
-    ctx.fillRect(0, 0, source.width, source.height);
-    ctx.drawImage(image, 0, 0, source.width, source.height);
-    image.close();
-    signal.throwIfAborted();
-
-    const teams = findRosterGrids(ctx.getImageData(0, 0, source.width, source.height));
+    function render(width, height, degrees) {
+        const angle = degrees * Math.PI / 180;
+        const cos = Math.abs(Math.cos(angle)), sin = Math.abs(Math.sin(angle));
+        source.width = Math.round(width * cos + height * sin);
+        source.height = Math.round(height * cos + width * sin);
+        ctx.fillStyle = 'white';
+        ctx.fillRect(0, 0, source.width, source.height);
+        ctx.translate(source.width / 2, source.height / 2);
+        ctx.rotate(angle);
+        ctx.drawImage(image, -width / 2, -height / 2, width, height);
+        return ctx.getImageData(0, 0, source.width, source.height);
+    }
+    let teams;
+    try {
+        const scale = Math.min(1, 512 / Math.max(w, h));
+        const tilt = rosterAngle(render(Math.round(w * scale), Math.round(h * scale), 0));
+        // 四个方向都从原始图像取样，避免多次旋转让小字变糊。
+        for (const turn of [0, 90, 180, 270]) {
+            signal.throwIfAborted();
+            teams = findRosterGrids(render(w, h, tilt + turn));
+            if (teams.length) break;
+        }
+    } finally {
+        image.close();
+    }
     if (!teams.length) throw new Error('没找到名单表格。请正对纸面拍摄，保留号码、位置两列和完整格线。');
-    const rows = teams[side - 1] || teams[0];
-    if (teams.length > 2 || rows.length > 60) throw new Error('表格过多，请裁剪到一支队伍的名单后重试。');
+    const rows = teams.flatMap(team => team.rows);
+    if (teams.length > 2 || teams.some(team => team.rows.length > 60)) throw new Error('表格过多，请裁剪到一支队伍的名单后重试。');
 
     if (!window.toiOcrAssets) {
         await new Promise((resolve, reject) => {
@@ -44,7 +61,10 @@ async function readRoster(file, side, signal, progress) {
             const crop = ({x, y, w, h}) => ctx.getImageData(x, y, w, h);
             worker.postMessage({ wasm, eng, cells: rows.map(r => [crop(r.number), crop(r.role)]) });
         });
-        return { source, rows, values, bothTeams: teams.length === 2 };
+        // 两队共用一次引擎初始化，按原顺序分别取回结果。
+        return teams.map(({ side, rows }) => ({
+            side, source, rows, values: values.splice(0, rows.length)
+        }));
     } finally {
         worker?.terminate();
         URL.revokeObjectURL(url);
@@ -65,7 +85,7 @@ async function recognizeRows({data: { wasm, eng, cells }}) {
         const api = new engine.TessBaseAPI();
         if (api.Init(null, 'eng', 1) !== 0) throw Error();
         api.SetPageSegMode(7); // 单行
-        async function read(cell, isNumber) {
+        async function read(cell, alphabet) {
             const { width, height, data } = cell;
             // 按单元格局部亮度区分空格与文字，避免把暗处的白纸当作笔画。
             let sum = 0, dark = 255;
@@ -76,8 +96,10 @@ async function recognizeRows({data: { wasm, eng, cells }}) {
             const light = sum / (width * height);
             const threshold = (light + dark) / 2;
             let left = width, right = -1, top = height, bottom = -1, ink = 0;
-            for (let y = 0; y < height; y++) {
-                for (let x = 0; x < width; x++) {
+            // 灰色表头的下边线或纸张折痕偶尔会伸入裁出的格子，忽略边缘残留。
+            const inset = Math.round(height * .08);
+            for (let y = inset; y < height - inset; y++) {
+                for (let x = inset; x < width - inset; x++) {
                     if (data[(y * width + x) * 4 + 1] >= threshold) continue;
                     left = Math.min(left, x);
                     right = Math.max(right, x);
@@ -88,39 +110,51 @@ async function recognizeRows({data: { wasm, eng, cells }}) {
             }
             const h = bottom - top + 1;
             if (light - dark < 30 || h < height * .22 || ink < height * height * .012) return { empty: true };
+            // 按每格纸面和笔画的亮度拉伸灰度，消除光线偏色并保留笔画边缘。
+            for (let p = 1; p < data.length; p += 4) {
+                const gray = 255 * (data[p] - dark) / (light - dark);
+                data[p - 1] = data[p] = data[p + 1] = gray;
+            }
             const bitmap = await createImageBitmap(cell);
             const w = right - left + 1;
-            const scale = 32 / h;
-            const pad = 16;
-            const part = Math.round(w * scale) + pad;
-            api.SetVariable('tessedit_char_whitelist', isNumber ? '0123456789' : 'GDFCLRW0');
+            api.SetVariable('tessedit_char_whitelist', alphabet);
 
             // 单个字母或数字容易被当成噪点。拼成一行识别，三份结果一致才采纳。
-            async function recognize(copies) {
-                const canvas = new OffscreenCanvas(part * copies + pad, 32 + 2 * pad);
+            async function recognize(copies, textHeight) {
+                const scale = textHeight / h;
+                const pad = 16;
+                const part = Math.round(w * scale) + pad;
+                const canvas = new OffscreenCanvas(part * copies + pad, textHeight + 2 * pad);
                 const ctx = canvas.getContext('2d');
-                const bg = Math.round(light);
-                ctx.fillStyle = `rgb(${bg},${bg},${bg})`;
+                ctx.fillStyle = 'white';
                 ctx.fillRect(0, 0, canvas.width, canvas.height);
                 ctx.imageSmoothingQuality = 'high';
                 for (let i = 0; i < copies; i++) {
                     ctx.drawImage(bitmap, left - 1, top - 1, w + 2, h + 2,
-                        pad + i * part - scale, pad - scale, part - pad + 2 * scale, 32 + 2 * scale);
+                        pad + i * part - scale, pad - scale, part - pad + 2 * scale, textHeight + 2 * scale);
                 }
                 const png = await canvas.convertToBlob();
                 engine.FS.writeFile('/input', new Uint8Array(await png.arrayBuffer()));
                 if (api.SetImageFile(1, 0) !== 0) throw Error();
                 return api.GetUTF8Text().replace(/\s/g, '');
             }
-            const line = await recognize(3);
-            const match = line.match(/^(.+)\1\1$/);
-            const text = match ? match[1] : await recognize(1);
+            // 小字放大过多会把边缘的压缩噪点识别为额外笔画。
+            const small = h < 10;
+            const size = small ? 32 : 40;
+            const repeated = /^(.+)\1\1$/;
+            const match = (await recognize(3, size)).match(repeated);
+            let text = match ? match[1] : await recognize(1, size);
+            // 空白识别再放大重试，仍保留待校对标记。
+            if (!text) text = (await recognize(3, size + 8)).match(repeated)?.[1] || '';
             bitmap.close();
-            return { text, confidence: match ? api.MeanTextConf() : 0 };
+            return { text, small, confidence: match && !small ? api.MeanTextConf() : 0 };
         }
         const values = [];
         for (const [number, role] of cells) {
-            values.push([await read(number, true), await read(role, false)]);
+            const jersey = await read(number, '0123456789');
+            // 双 0 为占位行，其他行限制为位置字母，减少把 D 读成 0 的情况。
+            const position = await read(role, jersey.text === '0' ? 'GDFCLRW0' : 'GDFCLRW');
+            values.push([jersey, position]);
             postMessage({ done: values.length });
         }
         postMessage({ values });

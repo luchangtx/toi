@@ -4,12 +4,48 @@ const { join } = require('node:path');
 const { pathToFileURL } = require('node:url');
 const { chromium } = require('playwright');
 
+// 模拟斜拍纸张。列线向下展开，横线倾角随行变化，检查两列是否仍包住各自的字。
+function checkPerspectiveGrid() {
+    const count = 20;
+    const canvas = new OffscreenCanvas(640, 740);
+    const ctx = canvas.getContext('2d');
+    ctx.fillStyle = 'white';
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    ctx.fillStyle = 'black';
+    ctx.lineWidth = 3;
+    const row = (i, x) => 52 + 32 * i + (x - 260) * (-.06 + .005 * Math.max(0, i - 7));
+    const col = (x, y) => x + y * (.02 + x / 10000);
+    const dots = [];
+    for (let i = 0; i <= count; i++) {
+        ctx.moveTo(20, row(i, 20));
+        ctx.lineTo(560, row(i, 560));
+        if (i === count) break;
+        dots.push([370, 470].map(x => {
+            const cy = row(i + .5, x), cx = col(x, cy);
+            ctx.fillRect(cx - 4, cy - 4, 8, 8);
+            return { cx, cy };
+        }));
+    }
+    for (const x of [20, 120, 320, 420, 520]) {
+        ctx.moveTo(col(x, row(0, x)), row(0, x));
+        ctx.lineTo(col(x, row(count, x)), row(count, x));
+    }
+    ctx.stroke();
+    const [team] = findRosterGrids(ctx.getImageData(0, 0, canvas.width, canvas.height));
+    return team?.rows.length === count && team.rows.every(({number, role}, i) =>
+        [number, role].every(({x, y, w, h}, j) => {
+            const { cx, cy } = dots[i][j];
+            return x < cx && cx < x + w && y < cy && cy < y + h;
+        }));
+}
+
 async function test(browser) {
     const page = await browser.newPage({ offline: true, viewport: { width: 390, height: 844 } });
     const errors = [];
     page.on('pageerror', error => errors.push(error.message));
     page.on('request', request => { if (/^https?:/.test(request.url())) errors.push(request.url()); });
     await page.goto(pathToFileURL(join(__dirname, '../index.html')).href);
+    assert(await page.evaluate(checkPerspectiveGrid), '斜拍名单中号码或位置错行、错列');
     const players = [['30', 'G'], ['0', '0'], ['7', 'F'], ['12', 'D'], ['56', 'F'], ['8', 'D']];
     const photo = await page.evaluate(rows => {
         const canvas = document.createElement('canvas');

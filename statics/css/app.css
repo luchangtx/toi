@@ -490,10 +490,11 @@ input::-webkit-inner-spin-button, input::-webkit-outer-spin-button { -webkit-app
 .empty i { --size: 34px; opacity: .65; }
 .history:has(.goal-entry) .empty { display: none; }
 #goals-display { overflow: auto; margin-top: 6px; }
-.goal-row { display: grid; grid-template-columns: 1fr auto; align-items: center; gap: 12px; }
+.goal-row { display: grid; grid-template-columns: 1fr auto auto; align-items: center; gap: 8px; }
 .goal-row + .goal-row { border-top: 1px solid var(--line); }
-.edit-goal { padding-inline: 10px; color: var(--secondary); font-size: 13px; }
-.edit-goal:hover { color: var(--ink); }
+.goal-row button { padding-inline: 8px; color: var(--secondary); font-size: 13px; }
+.goal-row button:hover { color: var(--ink); }
+.goal-row .copy-goal { width: 4.5em; padding-inline: 0; }
 .goal-entry strong { color: var(--ink); font-size: 14px; font-weight: 550; }
 .goal-entry {
     padding: 12px 0;
@@ -503,7 +504,7 @@ input::-webkit-inner-spin-button, input::-webkit-outer-spin-button { -webkit-app
     overflow-wrap: anywhere;
     display: grid;
     grid-template-columns: auto 1fr auto;
-    gap: 3px 10px;
+    gap: 3px 6px;
     align-items: center;
 }
 .goal-time { color: var(--muted); font: 600 16px var(--figure); }
@@ -851,6 +852,17 @@ dialog.modal-content { margin: 0; width: min(calc(100% - 24px), 500px); gap: 14p
 #cameraDevice { width: 100%; padding: 8px; background: var(--control); border: 1px solid var(--line); border-radius: 8px; }
 #cameraVideo { width: 100%; min-height: 0; max-height: 55dvh; object-fit: contain; background: #111; border-radius: var(--radius); }
 dialog.modal-content h2 button { width: 36px; min-height: 36px; padding: 0; }
+#rosterSource:not([hidden]), #rosterSource label, #rosterTeams:not([hidden]) {
+    display: flex; gap: 8px; align-items: center;
+}
+#rosterSource { flex-wrap: wrap; justify-content: space-between; font-size: 14px; color: var(--secondary); }
+#rosterTeams { flex: 1 1 245px; }
+#rosterTeams button, #reviewSide {
+    min-height: 38px; border: 1px solid var(--line); border-radius: 8px; background: var(--tile);
+    padding: 0 8px; font-size: 14px; white-space: nowrap;
+}
+#rosterTeams button { flex: 1; }
+#rosterTeams button[aria-pressed="true"] { color: var(--accent); background: var(--tint); border-color: var(--accent); }
 #rosterStatus, #cameraStatus { color: var(--secondary); line-height: 1.6; }
 #rosterStatus.error, #cameraStatus.error { color: var(--alert); }
 #rosterReview :is(td, th) { padding: 6px 4px; }
