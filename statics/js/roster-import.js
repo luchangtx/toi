@@ -89,6 +89,58 @@ const rosterImport = (() => {
         showReview(current);
     };
 
+    // 移动整行，保留原图、勾选状态和输入值。切换队伍时也使用新的顺序。
+    function moveRow(row, target) {
+        if (!target || row === target) return;
+        if (row.sectionRowIndex < target.sectionRowIndex) target.after(row);
+        else target.before(row);
+        current.rows = Array.from(body.rows);
+    }
+
+    body.onkeydown = event => {
+        if (!event.target.matches('.row-handle')) return;
+        const row = event.target.closest('tr');
+        const targets = { ArrowUp: row.previousElementSibling, ArrowDown: row.nextElementSibling,
+            Home: body.firstElementChild, End: body.lastElementChild };
+        if (!(event.key in targets)) return;
+        event.preventDefault();
+        moveRow(row, targets[event.key]);
+        event.target.focus({ preventScroll: true });
+        row.scrollIntoView({ block: 'nearest' });
+    };
+
+    body.onpointerdown = event => {
+        if (!event.target.matches('.row-handle') || !event.isPrimary || event.button !== 0) return;
+        const row = event.target.closest('tr');
+        // 由不参与移动的表体捕获指针，避免换行时丢失拖动。
+        body.setPointerCapture(event.pointerId);
+        row.classList.add('moving');
+        let frame, y;
+        function drag() {
+            if (!dialog.open || sheet.hidden || !row.isConnected) return;
+            const bounds = sheet.getBoundingClientRect();
+            const top = bounds.top + sheet.querySelector('thead').offsetHeight;
+            const edge = Math.min(row.offsetHeight / 2, (bounds.bottom - top) / 4);
+            const direction = y < top + edge ? -1 : y > bounds.bottom - edge ? 1 : 0;
+            const before = sheet.scrollTop;
+            if (direction) sheet.scrollTop += direction * edge / 3;
+            const target = current.rows.find(item => item.getBoundingClientRect().bottom > y);
+            moveRow(row, target || body.lastElementChild);
+            if (sheet.scrollTop !== before) frame = requestAnimationFrame(drag);
+        }
+        body.onpointermove = move => {
+            if (move.pointerId !== event.pointerId) return;
+            y = move.clientY;
+            cancelAnimationFrame(frame);
+            drag();
+        };
+        body.onlostpointercapture = () => {
+            cancelAnimationFrame(frame);
+            row.classList.remove('moving');
+            body.onpointermove = body.onlostpointercapture = null;
+        };
+    };
+
     // 关闭对话框或切换设备时，迟到的授权结果也必须释放。
     let cameraSession = 0;
     function stopCamera() {

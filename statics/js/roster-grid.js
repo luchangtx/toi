@@ -145,21 +145,24 @@ function findRosterGrids(image) {
         const x = (a + b * col.slope) / (1 - row.slope * col.slope);
         return { x, y: b + row.slope * x };
     }
-    // 纸面弯曲时，整张表的直线会穿过另一侧的单元格。在该列内找最近的实际横线。
+    // 逐列找最深的横线，避免把灰底表头与边线合并，切进球员首行。
     function boundary(x, w, y, slope, direction) {
-        let start, end;
+        let strongest = 0, center = y;
         const radius = Math.round(pitch * .24);
         for (let i = Math.max(0, Math.round(y) - radius); i <= Math.min(height - 1, y + radius); i++) {
-            let count = 0;
+            let count = 0, darkness = 0;
             for (let j = 0; j < w; j++) {
                 const row = i + Math.round(slope * (j - w / 2));
-                if (row >= 0 && row < height) count += ink[row * width + x + j];
+                if (row < 0 || row >= height) continue;
+                const p = row * width + x + j;
+                count += ink[p];
+                darkness += 255 - data[p * 4 + 1];
             }
-            if (count < w * .72) continue;
-            start ??= i;
-            end = i;
+            if (count >= w * .72 && darkness > strongest) {
+                strongest = darkness;
+                center = i;
+            }
         }
-        const center = start === undefined ? y : (start + end) / 2;
         const inset = Math.abs(slope) * w / 2 + pitch * .08;
         return Math.round(center + direction * inset);
     }
@@ -174,10 +177,12 @@ function findRosterGrids(image) {
         return { x, y, w, h };
     }
     function textWidth({x, y, w, h}) {
+        // 只在中部估计文字宽度，防止残留的上下格线把单个数字和字母判成表头。
+        const margin = Math.round(h * .2);
         let min = w, max = -1;
         for (let i = 0; i < w; i++) {
             let count = 0;
-            for (let j = 0; j < h; j++) count += ink[(y + j) * width + x + i];
+            for (let j = margin; j < h - margin; j++) count += ink[(y + j) * width + x + i];
             if (count >= Math.max(2, h * .12)) { min = Math.min(min, i); max = i; }
         }
         return max - min + 1;

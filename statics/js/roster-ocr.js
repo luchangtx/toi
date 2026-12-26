@@ -84,6 +84,7 @@ async function recognizeRows({data: { wasm, eng, cells }}) {
         engine.FS.writeFile('eng.traineddata', await unpack(eng));
         const api = new engine.TessBaseAPI();
         if (api.Init(null, 'eng', 1) !== 0) throw Error();
+        const digits = '0123456789';
         api.SetPageSegMode(7); // 单行
         async function read(cell, alphabet) {
             const { width, height, data } = cell;
@@ -142,16 +143,28 @@ async function recognizeRows({data: { wasm, eng, cells }}) {
             const small = h < 10;
             const size = small ? 32 : 40;
             const repeated = /^(.+)\1\1$/;
-            const match = (await recognize(3, size)).match(repeated);
-            let text = match ? match[1] : await recognize(1, size);
-            // 空白识别再放大重试，仍保留待校对标记。
-            if (!text) text = (await recognize(3, size + 8)).match(repeated)?.[1] || '';
+            const line = await recognize(3, size);
+            const match = line.match(repeated);
+            let text = match?.[1];
+            // 窄小的号码可能被当作噪点。按原始文本行再读一次，仍要求三份一致。
+            if (!text && w < h && alphabet === digits) {
+                api.SetPageSegMode(13);
+                text = (await recognize(3, size - 8)).match(repeated)?.[1];
+                api.SetPageSegMode(7);
+            }
+            if (!text) text = await recognize(1, size);
+            // 未读出时换字号重试。两次拼行均只读到同一个字母时，保留该字母供校对。
+            if (!text) {
+                const retry = await recognize(3, size + 8);
+                text = retry.match(repeated)?.[1] || await recognize(1, size - 8);
+                if (!text && line && retry && /^([A-Z])\1+$/.test(line + retry)) text = line[0];
+            }
             bitmap.close();
             return { text, small, confidence: match && !small ? api.MeanTextConf() : 0 };
         }
         const values = [];
         for (const [number, role] of cells) {
-            const jersey = await read(number, '0123456789');
+            const jersey = await read(number, digits);
             // 双 0 为占位行，其他行限制为位置字母，减少把 D 读成 0 的情况。
             const position = await read(role, jersey.text === '0' ? 'GDFCLRW0' : 'GDFCLRW');
             values.push([jersey, position]);

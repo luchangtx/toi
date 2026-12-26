@@ -867,7 +867,19 @@ dialog.modal-content h2 button { width: 36px; min-height: 36px; padding: 0; }
 #rosterStatus.error, #cameraStatus.error { color: var(--alert); }
 #rosterReview :is(td, th) { padding: 6px 4px; }
 #rosterReview th:first-child { width: 46px; }
-#rosterReview th:nth-child(2) { width: 38%; }
+#rosterReview th:nth-child(2) { width: 32%; }
+#rosterReview th:last-child { width: 42px; }
+#rosterReview .sheet { overflow-anchor: none; scroll-padding-top: 36px; }
+#rosterReview .row-handle {
+    width: 100%; padding: 0; touch-action: none; cursor: grab;
+    color: var(--muted); background: transparent;
+}
+#rosterReview .row-handle::before {
+    content: ""; width: 14px; height: 21px;
+    background: radial-gradient(circle, currentColor 1.6px, transparent 2px) 0 0 / 7px 7px;
+}
+#rosterReview .row-handle:hover, #rosterReview .moving { background: var(--tint); }
+#rosterReview tbody:has(.moving), #rosterReview .moving .row-handle { cursor: grabbing; }
 #rosterReview canvas { display: block; width: 100%; max-height: 48px; object-fit: contain; border-radius: 4px; }
 #rosterReview input[type=checkbox] { width: 21px; height: 21px; accent-color: var(--accent); cursor: pointer; }
 #rosterReview input.unsure:not(:focus) { border-color: var(--gold); background: var(--goalie-tint); }

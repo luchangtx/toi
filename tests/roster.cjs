@@ -5,7 +5,7 @@ const { pathToFileURL } = require('node:url');
 const { chromium } = require('playwright');
 
 // 模拟斜拍纸张。列线向下展开，横线倾角随行变化，检查两列是否仍包住各自的字。
-function checkPerspectiveGrid() {
+function checkPerspectiveGrid(withHeaderBleed = false) {
     const count = 20;
     const canvas = new OffscreenCanvas(640, 740);
     const ctx = canvas.getContext('2d');
@@ -22,6 +22,8 @@ function checkPerspectiveGrid() {
         if (i === count) break;
         dots.push([370, 470].map(x => {
             const cy = row(i + .5, x), cx = col(x, cy);
+            // 模拟表头底边侵入第一名球员的号码、位置两格。
+            if (withHeaderBleed && i === 0) ctx.fillRect(cx - 20, row(i, x) + 5, 40, 4);
             ctx.fillRect(cx - 4, cy - 4, 8, 8);
             return { cx, cy };
         }));
@@ -46,6 +48,7 @@ async function test(browser) {
     page.on('request', request => { if (/^https?:/.test(request.url())) errors.push(request.url()); });
     await page.goto(pathToFileURL(join(__dirname, '../index.html')).href);
     assert(await page.evaluate(checkPerspectiveGrid), '斜拍名单中号码或位置错行、错列');
+    assert(await page.evaluate(checkPerspectiveGrid, true), '格线残留导致首名球员被当成表头');
     const players = [['30', 'G'], ['0', '0'], ['7', 'F'], ['12', 'D'], ['56', 'F'], ['8', 'D']];
     const photo = await page.evaluate(rows => {
         const canvas = document.createElement('canvas');

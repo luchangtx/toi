@@ -200,7 +200,7 @@
         <p id="rosterStatus" role="status"></p>
         <div class="sheet" hidden>
             <table>
-                <thead><tr><th>选用</th><th>原图</th><th>号码</th><th>位置</th></tr></thead>
+                <thead><tr><th>选用</th><th>原图</th><th>号码</th><th>位置</th><th>排序</th></tr></thead>
                 <tbody></tbody>
             </table>
             <button id="addRosterRow"><i class="i-plus"></i>补录球员</button>
@@ -216,6 +216,7 @@
             <td><canvas></canvas></td>
             <td><input type="text" inputmode="numeric" autocomplete="off" aria-label="号码"></td>
             <td><input type="text" autocomplete="off" aria-label="位置"></td>
+            <td><button type="button" class="row-handle" aria-label="移动球员，按上下方向键调整顺序" title="上下拖动排序，或按 ↑ ↓ 移动"></button></td>
         </tr>
     </template>
 

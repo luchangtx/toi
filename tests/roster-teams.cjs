@@ -94,6 +94,33 @@ async function test(browser) {
 
     await upload(['客队', '主队']);
     await check(right, '1');
+    // 补录球员后拖到表格上缘。即使指针停在原地，长表也应自动滚动到首行。
+    await page.setViewportSize({ width: 390, height: 620 });
+    await page.click('#addRosterRow');
+    await rows.last().locator('[aria-label="号码"]').fill('6');
+    await rows.last().locator('[aria-label="位置"]').fill('G');
+    const grip = rows.last().locator('.row-handle');
+    await grip.scrollIntoViewIfNeeded();
+    const { x, y, width, height } = await grip.boundingBox();
+    const sheet = page.locator('#rosterReview .sheet');
+    assert(await sheet.evaluate(node => node.scrollTop > 0));
+    await page.mouse.move(x + width / 2, y + height / 2);
+    await page.mouse.down();
+    await page.mouse.move(x + width / 2, (await sheet.boundingBox()).y + 4, { steps: 5 });
+    await page.waitForFunction(() => document.querySelector('#rosterReview .sheet').scrollTop === 0);
+    await page.mouse.up();
+    right.unshift(['6', 'G']);
+    await check(right, '1');
+    // 识别行也能排序，切队后顺序和勾选状态应保留。
+    await rows.nth(1).locator('input[type=checkbox]').uncheck();
+    await rows.nth(1).locator('.row-handle').press('ArrowUp');
+    await tabs.first().click();
+    await check(left, '2');
+    await tabs.last().click();
+    await check([right[1], right[0], ...right.slice(2)], '1');
+    assert.equal(await rows.first().locator('input[type=checkbox]').isChecked(), false);
+    await rows.first().locator('input[type=checkbox]').check();
+    await rows.first().locator('.row-handle').press('ArrowDown');
     await side.selectOption('2');
     await check(right, '2');
     await page.click('#applyRoster');
