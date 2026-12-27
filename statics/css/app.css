@@ -431,6 +431,14 @@ input::-webkit-inner-spin-button, input::-webkit-outer-spin-button { -webkit-app
 #runState { display: flex; gap: 8px; align-items: center; }
 #runState::before { content: ""; display: block; width: 7px; height: 7px; border-radius: 50%; background: currentColor; }
 #runState.is-running { color: var(--accent); }
+#runState.i-pause-fill { color: var(--gold); font-weight: 600; }
+#runState.i-pause-fill::before {
+    width: 1em;
+    height: 1em;
+    border-radius: 0;
+    -webkit-mask: var(--icon) center/contain no-repeat;
+    mask: var(--icon) center/contain no-repeat;
+}
 #globalTimer {
     text-align: center;
     font-size: clamp(76px, min(8vw, 13vh), 128px);
@@ -438,6 +446,12 @@ input::-webkit-inner-spin-button, input::-webkit-outer-spin-button { -webkit-app
     letter-spacing: -.03em;
 }
 #globalTimer.is-urgent, #globalTimer.is-final { color: var(--alert); }
+#globalTimer.is-paused {
+    color: var(--gold);
+    background: var(--goalie-tint);
+    border-radius: var(--radius);
+    box-shadow: 0 0 0 .04em var(--goalie-tint);
+}
 .controls, .scoring { display: grid; gap: 8px; }
 .controls { grid-template-columns: auto 1fr 1fr auto; }
 .controls button, .scoring button { height: clamp(44px, 6vh, 58px); padding-inline: 0; font-size: 15px; gap: 5px; }

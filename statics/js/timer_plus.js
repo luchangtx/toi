@@ -72,7 +72,7 @@ function setWatermark(text) {
 
         function init(players, initMinutes, roster) {
             const globalTimer = document.getElementById('globalTimer');
-            globalTimer.textContent = initMinutes + ':00';
+            const runState = document.getElementById('runState');
 
             const container = document.querySelector('.container');
             const startButton = document.getElementById('startButton');
@@ -98,8 +98,9 @@ function setWatermark(text) {
 
             const numbers = Array.from({length: players}, (_, i) => roster[i]?.number ?? String(i + 1));
             const duration = initMinutes * 60;
-            let remaining = duration;
-            let clockInterval = null;
+            let remainingMs = duration * 1000;
+            let endTime = null;
+            let clockTimeout = null;
             let finishTimeout = null;
             const countdownTimes = new Map();
             const goals = [];
@@ -208,24 +209,55 @@ function setWatermark(text) {
                 clearInterval(fastForwardInterval);
             });
 
-            // 比赛和球员共用同一次跳秒。暂停、换人和调时都不会截断某名球员的更新。
-            function moveClock(direction) {
-                const next = Math.max(0, Math.min(duration, remaining + direction));
-                const elapsed = remaining - next;
-                if (elapsed === 0) return;
+            function stopAdjusting() {
+                clearInterval(keyHoldInterval);
+                clearInterval(fastForwardInterval);
+                clearInterval(fastRewindInterval);
+            }
 
-                container.querySelectorAll('.card.selected').forEach(card => {
-                    const player = countdownTimes.get(card.getAttribute('serial'));
-                    player.period = Math.max(0, Math.min(duration, player.period + elapsed));
-                    card.querySelector('.timer').textContent = formatElapsedTime(duration - player.period);
-                });
-                remaining = next;
-                globalTimer.textContent = formatElapsedTime(remaining);
+            // 球员出场时间和进球记录仍只计算主钟跨过的整秒。
+            function secondsLeft() {
+                return Math.ceil(remainingMs / 1000);
+            }
 
-                if (remaining === 0) {
-                    clearInterval(clockInterval);
-                    clearInterval(keyHoldInterval);
-                    clearInterval(fastForwardInterval);
+            function renderClock() {
+                const finished = remainingMs === 0;
+                const paused = !finished && !isRunning && endTime !== null;
+                const state = finished ? '已结束' : isRunning ? '进行中' : paused ? '已暂停' : '待开始';
+                if (runState.textContent !== state) runState.textContent = state;
+                runState.classList.toggle('is-running', isRunning && !finished);
+                runState.classList.toggle('i-pause-fill', paused);
+                globalTimer.classList.toggle('is-paused', paused);
+                globalTimer.classList.toggle('is-urgent', !finished && remainingMs <= 60000);
+                globalTimer.classList.toggle('is-final', finished);
+
+                // 只给大表显示十分之一秒，向上取整避免提前显示 0.0。
+                const tenths = Math.ceil(remainingMs / 100);
+                const text = tenths < 600 ? (tenths / 10).toFixed(1) : formatElapsedTime(secondsLeft());
+                if (globalTimer.textContent !== text) globalTimer.textContent = text;
+            }
+
+            // 后台的定时器可能被延迟或合并。每次从截止时间重算，一次补齐漏掉的整秒。
+            function syncClock() {
+                if (!isRunning) return;
+                clearTimeout(clockTimeout);
+                const previous = secondsLeft();
+                remainingMs = Math.max(0, Math.min(duration * 1000, endTime - Date.now()));
+                const elapsed = previous - secondsLeft();
+                if (elapsed !== 0) {
+                    container.querySelectorAll('.card.selected').forEach(card => {
+                        const player = countdownTimes.get(card.getAttribute('serial'));
+                        player.period = Math.max(0, Math.min(duration, player.period + elapsed));
+                        card.querySelector('.timer').textContent = formatElapsedTime(duration - player.period);
+                    });
+                }
+                renderClock();
+
+                if (remainingMs > 0) {
+                    const step = remainingMs <= 60000 ? 100 : 1000;
+                    clockTimeout = setTimeout(syncClock, remainingMs % step || step);
+                } else if (previous > 0) {
+                    stopAdjusting();
                     finishTimeout = setTimeout(() => {
                         alert('比赛结束');
                         endButton.click();
@@ -233,19 +265,22 @@ function setWatermark(text) {
                 }
             }
 
-            function restartClock() {
-                clearInterval(clockInterval);
-                if (remaining > 0) {
-                    clearTimeout(finishTimeout);
-                    clockInterval = setInterval(() => moveClock(-1), 1000);
-                }
-            }
-
             function adjustTime(direction) {
                 if (!isRunning) return;
-                moveClock(direction);
-                restartClock();
+                const now = Date.now();
+                endTime = Math.min(now + duration * 1000, Math.max(now, endTime) + direction * 1000);
+                if (endTime > now) clearTimeout(finishTimeout);
+                syncClock();
             }
+
+            // 切换应用可能丢失按键或鼠标松开事件。
+            window.addEventListener('blur', stopAdjusting);
+            window.addEventListener('focus', syncClock);
+            window.addEventListener('pageshow', syncClock);
+            document.addEventListener('visibilitychange', () => {
+                if (document.hidden) stopAdjusting();
+                else syncClock();
+            });
 
             for (var i = 0; i < span.length; i++) {
                 span[i].onclick = function () {
@@ -297,6 +332,7 @@ function setWatermark(text) {
 
                 card.addEventListener('click', (event) => {
                     if (!event.target.classList.contains('edit-button')) {
+                        syncClock();
                         card.classList.toggle('selected');
                     }
                 });
@@ -335,8 +371,7 @@ function setWatermark(text) {
                     pauseButton.classList.add('disabled');
                     rewindButton.classList.add('disabled');
                     forwardButton.classList.add('disabled');
-                    clearInterval(fastForwardInterval);
-                    clearInterval(fastRewindInterval);
+                    stopAdjusting();
                 }
             }
 
@@ -513,6 +548,7 @@ function setWatermark(text) {
             document.getElementById('cancelGoal').onclick = () => goalEditor.close();
 
             function recordGoal(forUs) {
+                syncClock();
                 const now = Date.now();
                 // 每次有效记分后都拦截同一按钮的连点，撤销后可以立即重新记分。
                 if (goals.some(goal => goal.forUs === forUs && now - goal.createdAt <= 1000)) return;
@@ -524,7 +560,7 @@ function setWatermark(text) {
                 const goal = {
                     forUs,
                     createdAt: now,
-                    time: formatElapsedTime(total * duration + duration - remaining),
+                    time: formatElapsedTime(total * duration + duration - secondsLeft()),
                     players: Array.from(selected, number => number.textContent).join(', ')
                 };
                 goals.push(goal);
@@ -552,19 +588,22 @@ function setWatermark(text) {
                 }
                 if (isRunning) return;
                 isRunning = true;
+                endTime = Date.now() + remainingMs;
                 updateButtons();
-                restartClock();
+                syncClock();
             });
 
             pauseButton.addEventListener('click', () => {
                 if (!isRunning) return;
+                syncClock();
                 isRunning = false;
+                clearTimeout(clockTimeout);
                 updateButtons();
-                clearInterval(clockInterval);
-                clearInterval(keyHoldInterval);
+                renderClock();
             });
 
             endButton.addEventListener('click', () => {
+                syncClock();
                 const tbody = resultsTable.querySelector('tbody');
                 tbody.innerHTML = '';
 
@@ -616,7 +655,8 @@ function setWatermark(text) {
                 if (confirm("确认重置之后，所有记录都将清空，请谨慎操作！")) {
                     if (isRunning) pauseButton.click();
                     clearTimeout(finishTimeout);
-                    remaining = duration;
+                    remainingMs = duration * 1000;
+                    endTime = null;
                     countdownTimes.forEach((player, serial) => {
                         player.period = 0;
                     });
@@ -631,7 +671,7 @@ function setWatermark(text) {
                     });
                     hideTip();
                     total++;
-                    globalTimer.textContent = initMinutes + ':00';
+                    renderClock();
                     const tbody = resultsTable.querySelector('tbody');
                     tbody.innerHTML = '';
                     resultsTable.style.display = 'none';
@@ -644,6 +684,7 @@ function setWatermark(text) {
             });
 
             exportButton.addEventListener('click', () => {
+                syncClock();
                 generateExcel();
             });
 
@@ -715,6 +756,7 @@ function setWatermark(text) {
             });
 
             updateButtons();
+            renderClock();
         }
 
         // 禁用返回按钮

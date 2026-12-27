@@ -5,8 +5,6 @@
      · 位置为 G（守门员）的队员 → 在场卡片和表格行金色高亮
      · 计分牌标记所选队伍
      · 比赛信息：所选队伍 / 人数 / 时长 / 在场人数
-     · 运行状态：待开始 / 进行中 / 已暂停
-     · 全局倒计时最后 1 分钟与终场提醒态
    所有数据均来自原有脚本已经渲染好的 DOM，不新增业务规则。
    ============================================================= */
 (function () {
@@ -92,39 +90,7 @@
     }
 
     /* ---------------------------------------------------------
-       3. 运行状态与倒计时提醒
-       --------------------------------------------------------- */
-
-    var startButton = $('startButton');
-    var runState = $('runState');
-    var globalTimer = $('globalTimer');
-
-    function syncRunState() {
-        if (!runState || !startButton) return;
-        var running = startButton.classList.contains('disabled');
-        var finished = globalTimer.classList.contains('is-final');
-        var initial = globalTimer.textContent === parseInt($('input2').value, 10) + ':00';
-        var state = finished ? '已结束' : running ? '进行中' : initial ? '待开始' : '已暂停';
-        if (runState.textContent !== state) runState.textContent = state;
-        runState.classList.toggle('is-running', running && !finished);
-    }
-
-    function syncClockState() {
-        if (!globalTimer) return;
-        var parts = globalTimer.textContent.split(':');
-        var minutes = parseInt(parts[0], 10);
-        var seconds = parseInt(parts[1], 10);
-        if (isNaN(minutes) || isNaN(seconds)) return;
-        // 比赛设置提交前 #globalTimer 还是占位的 00:00，此时不应显示终场态
-        var started = document.querySelectorAll('.container .card').length > 0;
-        var total = minutes * 60 + seconds;
-        globalTimer.classList.toggle('is-urgent', started && total > 0 && total <= 60);
-        globalTimer.classList.toggle('is-final', started && total <= 0);
-        syncRunState();
-    }
-
-    /* ---------------------------------------------------------
-       4. 变更监听
+       3. 变更监听
        --------------------------------------------------------- */
 
     // 卡片增删、位置修改（含 G）→ 重绘守门员高亮
@@ -151,7 +117,6 @@
             if (needPaint) {
                 paintGoalies();
                 syncOnIce();
-                syncRunState();
             }
         });
         cardObserver.observe(container, {
@@ -181,21 +146,6 @@
         batchTable.addEventListener('input', paintBatchRows);
     }
 
-    // 开始/暂停按钮 class 变化 → 运行状态
-    if (startButton && window.MutationObserver) {
-        new MutationObserver(syncRunState).observe(startButton, {
-            attributes: true,
-            attributeFilter: ['class']
-        });
-    }
-    if (globalTimer && window.MutationObserver) {
-        new MutationObserver(syncClockState).observe(globalTimer, {
-            childList: true,
-            characterData: true,
-            subtree: true
-        });
-    }
-
     // 提交比赛设置 → 同步队伍/人数/时长并首次绘制守门员高亮
     var submitButton = $('submitButton');
     if (submitButton) {
@@ -208,8 +158,6 @@
             syncTeamSide();
             paintGoalies();
             syncOnIce();
-            syncRunState();
-            syncClockState();
         });
     }
 
@@ -238,7 +186,7 @@
     });
 
     /* ---------------------------------------------------------
-       6. 明亮 / 深色模式切换（纯显示层，不影响比赛逻辑）
+       4. 明亮 / 深色模式切换（纯显示层，不影响比赛逻辑）
        --------------------------------------------------------- */
     var THEME_KEY = 'toi-theme';
     var themeToggle = $('themeToggle');
@@ -265,17 +213,14 @@
         themeToggle.addEventListener('click', function () {
             var next = document.documentElement.getAttribute('data-theme') === 'light' ? 'dark' : 'light';
             applyTheme(next, true);
-            syncClockState();
         });
     }
 
     /* ---------------------------------------------------------
-       7. 初始状态
+       5. 初始状态
        --------------------------------------------------------- */
     applyTheme(document.documentElement.getAttribute('data-theme') === 'light' ? 'light' : 'dark', false);
     paintGoalies();
     syncTeamSide();
     syncOnIce();
-    syncRunState();
-    syncClockState();
 })();
