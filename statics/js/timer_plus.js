@@ -105,9 +105,7 @@ function setWatermark(text) {
             const countdownTimes = new Map();
             const goals = [];
             let isRunning = false;
-            let keyHoldInterval = null;
-            let fastForwardInterval = null;
-            let fastRewindInterval = null;
+            let adjustInterval = null;
 
             var batchModal = document.getElementById("batchModal");
             var span = document.getElementsByClassName("close");
@@ -124,7 +122,8 @@ function setWatermark(text) {
                 // 空格键切换开始/暂停
                 if (event.keyCode === 32) {
                     event.preventDefault();
-                    const currentClickTime = new Date().getTime();
+                    if (event.repeat) return;
+                    const currentClickTime = Date.now();
                     const delta = currentClickTime - lastClickTime;
                     if (delta < 500) {
                         if (isRunning) {
@@ -136,26 +135,13 @@ function setWatermark(text) {
                     lastClickTime = currentClickTime;
                 }
                 
-                // 左右方向键调整时间
-                if (event.keyCode === 37) { // 左方向键 - 快退
+                // 左右方向键与大表两侧的调时按钮共用同一套长按逻辑。
+                if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
+                    if (batchModal.style.display === 'block' || scoreModal.style.display === 'block' ||
+                        event.target.matches?.('input, textarea, select, [contenteditable]')) return;
                     event.preventDefault();
-                    if (isRunning) {
-                        clearInterval(keyHoldInterval);
-                        adjustTime(1); // 快退：增加倒计时时间
-                        keyHoldInterval = setInterval(() => {
-                            adjustTime(1);
-                        }, 200);
-                    }
-                } else if (event.keyCode === 39) { // 右方向键 - 快进
-                    event.preventDefault();
-                    if (isRunning) {
-                        clearInterval(keyHoldInterval);
-                        adjustTime(-1); // 快进：减少倒计时时间
-                        keyHoldInterval = setInterval(() => {
-                            adjustTime(-1);
-                        }, 200);
-                    }
-                } 
+                    if (!event.repeat) startAdjusting(event.key === 'ArrowLeft' ? 1 : -1);
+                }
                 // 记分快捷键避开编辑框、浏览器缩放及长按重复事件。
                 else if ([187, 107, 189, 109].includes(event.keyCode)) {
                     if (event.metaKey || event.ctrlKey || event.altKey ||
@@ -167,52 +153,32 @@ function setWatermark(text) {
                 }
             });
 
-            document.addEventListener('keyup', function(event) {
-                if (event.keyCode === 37 || event.keyCode === 39) {
-                    clearInterval(keyHoldInterval);
-                }
+            document.addEventListener('keyup', event => {
+                if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') stopAdjusting();
             });
 
-            // 快退按钮功能
-            rewindButton.addEventListener('mousedown', function() {
-                if (isRunning) {
-                    adjustTime(1); // 快退：增加倒计时时间
-                    fastRewindInterval = setInterval(() => {
-                        adjustTime(1);
-                    }, 200);
-                }
-            });
-
-            rewindButton.addEventListener('mouseup', function() {
-                clearInterval(fastRewindInterval);
-            });
-
-            rewindButton.addEventListener('mouseleave', function() {
-                clearInterval(fastRewindInterval);
-            });
-
-            // 快进按钮功能
-            forwardButton.addEventListener('mousedown', function() {
-                if (isRunning) {
-                    adjustTime(-1); // 快进：减少倒计时时间
-                    fastForwardInterval = setInterval(() => {
-                        adjustTime(-1);
-                    }, 200);
-                }
-            });
-
-            forwardButton.addEventListener('mouseup', function() {
-                clearInterval(fastForwardInterval);
-            });
-
-            forwardButton.addEventListener('mouseleave', function() {
-                clearInterval(fastForwardInterval);
-            });
+            function startAdjusting(direction) {
+                if (endTime === null) return;
+                stopAdjusting();
+                adjustInterval = setInterval(() => adjustTime(direction), 200);
+                adjustTime(direction);
+            }
 
             function stopAdjusting() {
-                clearInterval(keyHoldInterval);
-                clearInterval(fastForwardInterval);
-                clearInterval(fastRewindInterval);
+                clearInterval(adjustInterval);
+            }
+
+            for (const [button, direction] of [[rewindButton, 1], [forwardButton, -1]]) {
+                button.addEventListener('pointerdown', event => {
+                    if (event.isPrimary && event.button === 0) startAdjusting(direction);
+                });
+                button.addEventListener('pointerup', stopAdjusting);
+                button.addEventListener('pointerleave', stopAdjusting);
+                button.addEventListener('pointercancel', stopAdjusting);
+                // 键盘或辅助技术激活按钮时没有 pointerdown。
+                button.addEventListener('click', event => {
+                    if (event.detail === 0 && endTime !== null) adjustTime(direction);
+                });
             }
 
             // 球员出场时间和进球记录仍只计算主钟跨过的整秒。
@@ -239,10 +205,13 @@ function setWatermark(text) {
 
             // 后台的定时器可能被延迟或合并。每次从截止时间重算，一次补齐漏掉的整秒。
             function syncClock() {
-                if (!isRunning) return;
+                if (isRunning) setRemaining(endTime - Date.now());
+            }
+
+            function setRemaining(ms) {
                 clearTimeout(clockTimeout);
                 const previous = secondsLeft();
-                remainingMs = Math.max(0, Math.min(duration * 1000, endTime - Date.now()));
+                remainingMs = Math.max(0, Math.min(duration * 1000, ms));
                 const elapsed = previous - secondsLeft();
                 if (elapsed !== 0) {
                     container.querySelectorAll('.card.selected').forEach(card => {
@@ -254,6 +223,8 @@ function setWatermark(text) {
                 renderClock();
 
                 if (remainingMs > 0) {
+                    if (previous === 0) clearTimeout(finishTimeout);
+                    if (!isRunning) return;
                     const step = remainingMs <= 60000 ? 100 : 1000;
                     clockTimeout = setTimeout(syncClock, remainingMs % step || step);
                 } else if (previous > 0) {
@@ -266,11 +237,11 @@ function setWatermark(text) {
             }
 
             function adjustTime(direction) {
-                if (!isRunning) return;
                 const now = Date.now();
-                endTime = Math.min(now + duration * 1000, Math.max(now, endTime) + direction * 1000);
-                if (endTime > now) clearTimeout(finishTimeout);
-                syncClock();
+                // 暂停时从冻结的剩余时间调节，不能把暂停期间的时间扣掉。
+                const current = isRunning ? Math.max(0, endTime - now) : remainingMs;
+                setRemaining(current + direction * 1000);
+                if (isRunning) endTime = now + remainingMs;
             }
 
             // 切换应用可能丢失按键或鼠标松开事件。
@@ -361,18 +332,11 @@ function setWatermark(text) {
             numbers.forEach(createCard);
 
             function updateButtons() {
-                if (isRunning) {
-                    startButton.classList.add('disabled');
-                    pauseButton.classList.remove('disabled');
-                    rewindButton.classList.remove('disabled');
-                    forwardButton.classList.remove('disabled');
-                } else {
-                    startButton.classList.remove('disabled');
-                    pauseButton.classList.add('disabled');
-                    rewindButton.classList.add('disabled');
-                    forwardButton.classList.add('disabled');
-                    stopAdjusting();
-                }
+                stopAdjusting();
+                startButton.classList.toggle('disabled', isRunning);
+                pauseButton.classList.toggle('disabled', !isRunning);
+                rewindButton.classList.toggle('disabled', endTime === null);
+                forwardButton.classList.toggle('disabled', endTime === null);
             }
 
             function formatElapsedTime(seconds) {
@@ -593,14 +557,19 @@ function setWatermark(text) {
                 syncClock();
             });
 
-            pauseButton.addEventListener('click', () => {
+            function pauseClock() {
                 if (!isRunning) return;
-                syncClock();
+                const left = endTime - Date.now();
                 isRunning = false;
-                clearTimeout(clockTimeout);
+                setRemaining(left);
                 updateButtons();
-                renderClock();
+            }
+
+            // 按下即停，避免按下到松手之间跨秒。保留 click 供双击空格等操作使用。
+            pauseButton.addEventListener('pointerdown', event => {
+                if (event.isPrimary && event.button === 0) pauseClock();
             });
+            pauseButton.addEventListener('click', pauseClock);
 
             endButton.addEventListener('click', () => {
                 syncClock();
@@ -657,6 +626,7 @@ function setWatermark(text) {
                     clearTimeout(finishTimeout);
                     remainingMs = duration * 1000;
                     endTime = null;
+                    updateButtons();
                     countdownTimes.forEach((player, serial) => {
                         player.period = 0;
                     });
