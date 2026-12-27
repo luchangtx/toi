@@ -56,10 +56,21 @@ async function test(browser) {
     await page.evaluate(() => { document.execCommand = () => false; });
     await copy.first().click();
     assert.equal(await copy.first().textContent(), '复制失败');
+    await page.locator('.goal-result').evaluateAll(scores => {
+        scores[0].textContent = '5:1';
+        scores[1].textContent = '123:123';
+    });
     for (const width of [320, 390, 1024, 1440]) {
         await page.setViewportSize({ width, height: 800 });
-        assert(await page.evaluate(() => [...document.querySelectorAll('#goals-display, .goal-row, .goal-entry, .goal-row button')]
+        assert(await page.evaluate(() => [...document.querySelectorAll('#goals-display, .goal-row, .goal-meta, .goal-players, .goal-result, .goal-row button')]
             .every(el => el.scrollWidth <= el.clientWidth)), `${width}px 进球记录横向溢出`);
+        assert(await page.locator('.goal-row').evaluateAll(rows => rows.every(row => {
+            const rect = selector => row.querySelector(selector).getBoundingClientRect();
+            const center = box => box.top + box.height / 2;
+            const score = rect('.goal-result'), copy = rect('.copy-goal'), edit = rect('.edit-goal');
+            return copy.left - score.right >= 14 &&
+                [copy, edit].every(button => Math.abs(center(score) - center(button)) <= 1);
+        })), `${width}px 比分与按钮未居中对齐或间距不足`);
     }
     await page.clock.runFor(2000);
     assert.equal(await copy.first().textContent(), '复制');

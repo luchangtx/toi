@@ -89,7 +89,11 @@
 
     <template id="goalRow">
         <div class="goal-row">
-            <div class="goal-entry"><strong></strong><span hidden> - 时间: </span><span class="goal-time"></span><span hidden> - </span><span class="goal-players"></span><span hidden> - 比分: </span><span class="goal-result"></span></div>
+            <div class="goal-entry">
+                <span class="goal-meta"><strong></strong><span hidden> - 时间: </span><span class="goal-time"></span></span>
+                <span hidden> - </span><span class="goal-players"></span>
+                <span hidden> - 比分: </span><span class="goal-result"></span>
+            </div>
             <button class="copy-goal" aria-live="polite">复制</button>
             <button class="edit-goal">更正</button>
         </div>
